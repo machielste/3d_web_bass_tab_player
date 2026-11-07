@@ -107,6 +107,7 @@ async function showSong(song, autoplay = true) {
   $('eyebrow').textContent = 'BASS';
   $('subtitle').textContent = chart.artist || '';
   $('song-source').textContent = `${chart.format} · ${chart.strings.length}-string bass`;
+  $('note-techniques').hidden = chart.format !== 'Rocksmith 2014';
   $('legend').replaceChildren(...chart.strings.map((name, i) => {
     const element = document.createElement('span');
     const dot = document.createElement('i'); dot.style.setProperty('--string', highway.colors[i]);

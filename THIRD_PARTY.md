@@ -15,6 +15,9 @@
   `LICENSE-RS2IR.txt`. The complete converter is not a runtime dependency.
 - RocksmithToolkit: https://github.com/rscustom/rocksmith-custom-song-toolkit —
   reference for Rocksmith 2014 chart layout and phrase difficulty semantics.
+  Technique masks and single-note/chord layouts were checked against
+  `RocksmithToolkitLib/Sng/Constants.cs`, `Sng2014HSL.cs` and
+  `Sng2014FileWriter.cs` in that repository.
 - ToneLib `.song` archive/XML knowledge comes from the adjacent Transcriber V3
   project's generated archives. ToneLib does not publish a format specification;
   only the documented subset is supported here.

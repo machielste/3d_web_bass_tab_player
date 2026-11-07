@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from importers import ImportFailure, rocksmith_audio
+from importers import CHART_VERSION, ImportFailure, rocksmith_audio
 from library import ForwardReader, Library, MediaJobs, read_metadata, trim_cache
 from test_importers import make_song
 
@@ -135,7 +135,7 @@ class LibraryTests(unittest.TestCase):
         key = 'a' * 64
         target = cache / key
         target.mkdir(parents=True)
-        chart = dict(id=key, audio_file='audio.wav')
+        chart = dict(id=key, audio_file='audio.wav', chart_version=CHART_VERSION)
         (target / 'chart.json').write_text(json.dumps(chart))
         (target / 'audio.wav').write_bytes(b'cached audio')
         self.library.prepared(self.library.source(song_id), key)
@@ -152,6 +152,34 @@ class LibraryTests(unittest.TestCase):
         (target / 'audio.wav').unlink()
         self.wait_job(jobs, jobs.submit('play', song_id)['job'])
         self.assertEqual(calls, [Path(self.library.source(song_id)['path'])])
+
+    def test_older_prepared_charts_are_reimported_once(self):
+        self.library.add_root(str(self.folder))
+        self.library.scan()
+        song_id = self.library.page()['items'][0]['id']
+        cache = self.base / 'songs'
+        old_key, new_key = 'b' * 64, 'c' * 64
+        old = cache / old_key
+        old.mkdir(parents=True)
+        (old / 'chart.json').write_text(json.dumps(dict(id=old_key, audio_file='audio.wav')))
+        (old / 'audio.wav').write_bytes(b'old audio')
+        self.library.prepared(self.library.source(song_id), old_key)
+        chart = dict(id=new_key, audio_file='audio.wav', chart_version=CHART_VERSION)
+        calls = []
+
+        def prepare(path, **kwargs):
+            calls.append(path)
+            target = cache / new_key
+            target.mkdir()
+            (target / 'chart.json').write_text(json.dumps(chart))
+            (target / 'audio.wav').write_bytes(b'new audio')
+            return chart
+
+        jobs = MediaJobs(self.library, prepare, cache, self.base / 'decoder.exe')
+        self.assertEqual(self.wait_job(jobs, jobs.submit('play', song_id)['job'])['result'], chart)
+        self.assertEqual(self.library.source(song_id)['prepared'], new_key)
+        self.assertEqual(self.wait_job(jobs, jobs.submit('play', song_id)['job'])['result'], chart)
+        self.assertEqual(len(calls), 1)
 
     def test_play_has_priority_and_obsolete_queued_previews_are_skipped(self):
         self.library.add_root(str(self.folder))

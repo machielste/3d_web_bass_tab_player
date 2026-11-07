@@ -47,9 +47,12 @@ def player(executable: Path, working: Path):
         probe.bind(("127.0.0.1", 0))
         port = probe.getsockname()[1]
     environment = os.environ.copy()
-    windows = Path(environment.get("SystemRoot", r"C:\Windows"))
-    environment["PATH"] = os.pathsep.join(str(p) for p in (
-        windows / "System32", windows, windows / "System32/WindowsPowerShell/v1.0"))
+    if os.name == "nt":
+        windows = Path(environment.get("SystemRoot", r"C:\Windows"))
+        environment["PATH"] = os.pathsep.join(str(p) for p in (
+            windows / "System32", windows, windows / "System32/WindowsPowerShell/v1.0"))
+    else:
+        environment["PATH"] = "/usr/bin:/bin"
     for name in ("PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
         environment.pop(name, None)
     opener = build_opener(ProxyHandler({}))
@@ -111,7 +114,7 @@ def check_portable(archive: Path, destination: Path, static_names: list[str]):
     songs.mkdir()
     fixture = songs / "portable.song"
     make_fixture(fixture)
-    executable = bundle / "TabPlayer.exe"
+    executable = bundle / ("TabPlayer.exe" if os.name == "nt" else "TabPlayer")
 
     with player(executable, working) as request:
         status = request("/api/library/status")

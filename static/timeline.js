@@ -1,3 +1,5 @@
+import { fretAt, slideTarget } from './note-techniques.js';
+
 // Camera fit from the user's traced road, with square pixels and centered optics.
 // See docs/highway-reference.json and scripts/calibrate_highway.py.
 export const HIGHWAY_REFERENCE = {
@@ -90,7 +92,20 @@ export function noteOpacity(depth, roadDepth) {
 export class HandPositionTrack {
   constructor(notes) {
     const groups = [];
+    const positions = [];
     for (const note of notes) {
+      positions.push(note);
+      const target = slideTarget(note);
+      if (target === null || note.end <= note.time) continue;
+      // Follow long slides along their path, including after a seek into one.
+      const steps = Math.ceil(Math.abs(target - note.fret));
+      for (let step = 1; step <= steps; step++) {
+        const time = note.time + (note.end - note.time) * step / steps;
+        positions.push({ time, fret: fretAt(note, time) });
+      }
+    }
+    positions.sort((a, b) => a.time - b.time);
+    for (const note of positions) {
       if (note.fret === 0) continue;
       const previous = groups.at(-1);
       if (previous && Math.abs(previous.time - note.time) < .001) previous.frets.push(note.fret);

@@ -1,4 +1,34 @@
-# Validation — 2026-10-30
+# Validation
+
+## Rocksmith techniques — 2026-11-01
+
+Passed 26 Python tests and 47 JavaScript tests. Encrypted synthetic SNGs cover
+slap, pop, ghost/dead notes, natural and pinch harmonics, palm mute, combined
+techniques, pitched/unpitched slides, fret-zero targets, sentinel values,
+per-string chord techniques, sustain flags, difficulty selection and malformed
+references. Cache checks confirm that an old prepared chart is rebuilt once and
+the new chart is reused. Renderer checks verify actual diagonal trail endpoints,
+clipping after seeks, moving fret labels, label capacity and ordinary open bars.
+
+Read-only parsing against five local archives retained the expected note counts:
+
+| File | Notes | Techniques exercised |
+| --- | ---: | --- |
+| 1979_p.psarc | 637 | 3 pitched slides, 32 unpitched slides |
+| 1986-Omega-Tribe_Kimi-wa-1000-percent_v1_p.psarc | 689 | 250 slaps, 208 pops, 2 pitched and 2 unpitched slides |
+| 25or6to4_p.psarc | 1,064 | 28 ghost notes, 35 pitched and 47 unpitched slides |
+| 2minutes_p.psarc | 1,861 | 3 ghost notes, 3 pitched and 3 unpitched slides |
+| 2pac_California Love_NA_p.psarc | 636 | Ordinary-note compatibility |
+
+Inspected the WebGL view with a generated Rocksmith chart and silent WAV in an
+isolated test library. Confirmed technique markers, harmonic diamonds, the
+sidebar legend, diagonal trails, destination labels, advancing playback and
+seeking into pitched/unpitched slides. No browser console warnings or errors.
+Real recordings were not replayed for this change. The SNG limitation on distinct
+per-string chord sustain lengths remains; unimplemented techniques such as
+bends still appear as ordinary notes/sustains. ToneLib techniques are unchanged.
+
+## Initial validation — 2026-10-30
 
 Passed six Python unit tests and two JavaScript tests, plus JavaScript syntax
 checks. Temporary test files were placed under `.cache/test-temp` because the

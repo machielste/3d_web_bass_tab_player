@@ -23,7 +23,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from importers import ImportFailure, Psarc, rocksmith_audio, rocksmith_bass, string_names
+from importers import CHART_VERSION, ImportFailure, Psarc, rocksmith_audio, rocksmith_bass, string_names
 
 INDEX_VERSION = 1
 EXCLUDED = {".git", ".cache", ".data", ".tools", ".venv", "node_modules", "$recycle.bin", "system volume information"}
@@ -532,7 +532,7 @@ class MediaJobs:
                         manifest = self.chart_cache / song["prepared"] / "chart.json"
                         if manifest.is_file():
                             candidate = json.loads(manifest.read_text(encoding="utf-8"))
-                            if (manifest.parent / candidate["audio_file"]).is_file():
+                            if candidate.get("chart_version") == CHART_VERSION and (manifest.parent / candidate["audio_file"]).is_file():
                                 os.utime(manifest.parent / candidate["audio_file"], None)
                                 result = candidate
                     if result is None:

@@ -1,7 +1,7 @@
 """Small, read-only importers for ToneLib and Rocksmith 2014 bass charts.
 
 Rocksmith's binary layouts were cross-checked against RS2IR Converter and
-RocksmithToolkit. See THIRD_PARTY.md. Techniques are intentionally not rendered.
+RocksmithToolkit. See THIRD_PARTY.md.
 The normalized string index is always zero for the lowest sounding string.
 """
 
@@ -21,6 +21,33 @@ from pathlib import Path
 from Crypto.Cipher import AES
 
 from app_paths import DECODER
+
+CHART_VERSION = 2
+
+# Rocksmith 2014 SNG masks (RocksmithToolkitLib/Sng/Constants.cs).
+RS_CHORD = 0x02
+RS_CHORD_NOTES = 0x01000000
+RS_SUSTAIN = 0x2000
+RS_TECHNIQUES = (
+    (0x80, "slap"), (0x0100, "pop"),
+    (0x020000 | 0x08, "ghost"),  # single-note mute / chord fret-hand mute
+    (0x20, "harmonic"), (0x8000, "pinch_harmonic"), (0x40, "palm_mute"),
+)
+
+
+def rocksmith_techniques(mask: int, slide: int = 255, unpitched: int = 255) -> dict:
+    result = {}
+    techniques = [name for flag, name in RS_TECHNIQUES if mask & flag]
+    if techniques:
+        result["techniques"] = techniques
+    for flag, target, name in ((0x0800, slide, "slide_to"),
+                               (0x400000, unpitched, "slide_unpitched_to")):
+        # 255 is the on-disk -1 sentinel; fret zero is a valid target.
+        if mask & flag and target != 255:
+            if target > 36:
+                raise ImportFailure("The Rocksmith chart contains an unsupported slide target.")
+            result[name] = target
+    return result
 
 
 class ImportFailure(ValueError):
@@ -235,7 +262,14 @@ def parse_sng(data: bytes, string_count: int = 4) -> tuple[list, list]:
         reader.skip(4)
         chords.append(reader.take("6B"))
         reader.skip(62)
-    reader.section(2376)  # per-string chord techniques
+    chord_notes = []
+    for _ in range(reader.count()):
+        masks = reader.take("6I")
+        reader.skip(6 * (32 * 12 + 4))  # fixed-size per-string bend arrays
+        slides = reader.take("6B")
+        unpitched = reader.take("6B")
+        reader.skip(12)  # per-string vibrato
+        chord_notes.append((masks, slides, unpitched))
     vocals = reader.count()
     reader.skip(vocals * 60)
     if vocals:
@@ -267,14 +301,39 @@ def parse_sng(data: bytes, string_count: int = 4) -> tuple[list, list]:
             string, fret = reader.take("BB")
             reader.skip(2)
             chord = reader.take("I")
-            reader.skip(22 + 9)
+            techniques_id = reader.take("I")
+            reader.skip(18)  # phrase IDs, fingerprints and linked-note indices
+            slide, unpitched = reader.take("BB")
+            reader.skip(7)  # fingering, tap, pick, slap/pluck values and vibrato
             sustain = reader.take("f")
             reader.skip(4)
             reader.section(12)  # bend points; displayed as an ordinary sustain
-            positions = enumerate(chords[chord]) if mask & 2 and chord < len(chords) else [(string, fret)]
+            details = None
+            if mask & RS_CHORD:
+                if chord >= len(chords):
+                    raise ImportFailure("Invalid Rocksmith chord reference.")
+                positions = enumerate(chords[chord])
+                if mask & RS_CHORD_NOTES:
+                    if techniques_id >= len(chord_notes):
+                        raise ImportFailure("Invalid Rocksmith chord technique reference.")
+                    details = chord_notes[techniques_id]
+            else:
+                positions = [(string, fret)]
             for string, fret in positions:
                 if string < string_count and fret != 255:
-                    notes.append({"time": time, "end": time + max(0, sustain), "string": string, "fret": fret})
+                    note_mask, note_slide, note_unpitched = mask, slide, unpitched
+                    length = max(0, sustain)
+                    if details is not None:
+                        per_string = details[0][string]
+                        note_mask |= per_string
+                        note_slide, note_unpitched = details[1][string], details[2][string]
+                        # SNG stores the longest chord sustain, plus a flag for
+                        # which strings sustain; it has no per-string durations.
+                        if not per_string & RS_SUSTAIN:
+                            length = 0
+                    note = {"time": time, "end": time + length, "string": string, "fret": fret}
+                    note.update(rocksmith_techniques(note_mask, note_slide, note_unpitched))
+                    notes.append(note)
         for _ in range(3):
             reader.section(4)
         levels[difficulty] = notes
@@ -374,6 +433,7 @@ def read_rocksmith(path: Path, destination: Path, arrangement: str | None = None
 
 
 def finish_chart(chart: dict) -> dict:
+    chart["chart_version"] = CHART_VERSION
     notes = chart["notes"]
     if not notes:
         raise ImportFailure("The selected bass track contains no notes.")

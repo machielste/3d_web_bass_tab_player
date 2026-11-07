@@ -4,6 +4,7 @@ import { LabelAtlas, LabelBatch, uploadAttribute } from './label-batch.js';
 import { RenderQuality } from './render-loop.js';
 import { DisplayWatcher, renderResolution, resolutionMode } from './render-resolution.js';
 import { ScreenLines } from './screen-lines.js';
+import { fretAt, noteAppearance, slideTarget } from './note-techniques.js';
 const ROAD_SEGMENTS = 96;
 const COLORS = ['#f87989', '#f4ca6a', '#66b7f1', '#ed9b61'];
 const FIVE_COLORS = ['#b297ed', ...COLORS];
@@ -53,6 +54,7 @@ export class Highway {
     this.box = new THREE.BoxGeometry(1, 1, 1);
     this.matrix = new THREE.Matrix4();
     this.rotation = new THREE.Quaternion();
+    this.euler = new THREE.Euler();
     this.position = new THREE.Vector3();
     this.scale = new THREE.Vector3();
     this.color = new THREE.Color();
@@ -81,9 +83,11 @@ export class Highway {
     this.cameraFollow = new CameraFollow();
     this.lastTime = null;
     this.colors = chart.strings.length === 5 ? FIVE_COLORS : COLORS;
-    this.maxFret = Math.max(24, chart.notes.reduce((maximum, n) => Math.max(maximum, n.fret), 0));
+    this.maxFret = Math.max(24, chart.notes.reduce((maximum, n) => Math.max(maximum, n.fret, slideTarget(n) ?? 0), 0));
     this.fretText = Array.from({ length: this.maxFret + 1 }, (_, fret) => String(fret));
-    this.atlas = new LabelAtlas([...this.fretText, ...chart.strings]);
+    this.appearances = new Map(chart.notes.map(note => [note, noteAppearance(note)]));
+    this.atlas = new LabelAtlas([...this.fretText, ...chart.strings, '×', 'S', 'P', 'H', 'PH', 'PM', 'SL', 'US', '↗', '↘']);
+    this.labelsPerNote = [...this.appearances.values()].reduce((maximum, a) => Math.max(maximum, 2 + a.markers.length), 1);
     this.boardLabels = new LabelBatch(this.atlas, this.maxFret + 1 + chart.strings.length);
     this.board.add(this.boardLabels.mesh);
     const top = stringLaneY(0, chart.strings.length);
@@ -155,7 +159,7 @@ export class Highway {
     this.heads = new THREE.InstancedMesh(this.box, fadingMaterial(this.timing), capacity);
     this.tails = new THREE.InstancedMesh(this.box, fadingMaterial(this.timing, { opacity: .42, depthWrite: false }), capacity);
     this.beatMesh = new THREE.InstancedMesh(this.box, new THREE.MeshBasicMaterial({ transparent: true, opacity: .4, depthWrite: false }), 256);
-    this.noteLabels = new LabelBatch(this.atlas, capacity);
+    this.noteLabels = new LabelBatch(this.atlas, capacity * this.labelsPerNote);
     this.noteLabels.mesh.renderOrder = 3;
     this.scene.add(this.noteLabels.mesh);
     this.tails.renderOrder = 1; this.heads.renderOrder = 2;
@@ -197,8 +201,9 @@ export class Highway {
     this.camera.updateProjectionMatrix();
   }
 
-  instance(mesh, index, x, y, z, width, height, depth, color) {
+  instance(mesh, index, x, y, z, width, height, depth, color, slideAngle = 0, headAngle = 0) {
     this.position.set(x, y, z); this.scale.set(width, height, depth);
+    this.rotation.setFromEuler(this.euler.set(0, slideAngle, headAngle));
     this.matrix.compose(this.position, this.rotation, this.scale);
     mesh.setMatrixAt(index, this.matrix);
     this.color.set(color); mesh.setColorAt(index, this.color);
@@ -260,18 +265,37 @@ export class Highway {
     let headCount = 0, tailCount = 0;
     for (let i = visible.length - 1; i >= 0; i--) {
       const note = visible[i];
+      const appearance = this.appearances.get(note), target = slideTarget(note);
       const z = noteDepth(Math.max(time, note.time), time, spacing);
       const tailZ = noteDepth(Math.min(time + spawnSeconds, note.end), time, spacing);
-      const open = note.fret === 0;
-      const x = noteWorldX(note, this.handTrack);
+      const open = note.fret === 0 && target === null;
+      const x = target === null ? noteWorldX(note, this.handTrack) : fretAt(note, time);
       const y = stringLaneY(note.string, this.chart.strings.length);
       const color = this.colors[note.string], alpha = noteOpacity(-z, depth);
       const active = note.time <= time && note.end >= time;
-      this.instance(this.heads, headCount, x, y, z, open ? 4 : .44, open ? .09 : active ? .29 : .24, .12, active ? '#e9fff6' : color);
-      if (alpha > .002) this.noteLabels.add(this.fretText[note.fret], x, y, z + .13, .5, .36, alpha);
-      if (note.end - Math.max(time, note.time) > .09) {
-        this.instance(this.tails, tailCount++, x, y, (z + tailZ) / 2, open ? 3.9 : .12, .045,
-          Math.max(.01, z - tailZ), color);
+      const diamond = appearance.harmonic && !open;
+      this.instance(this.heads, headCount, x, y, z, open ? 4 : diamond ? .34 : .44,
+        open ? .09 : diamond ? .34 : active ? .29 : .24, .12, active ? '#e9fff6' : color, 0, diamond ? Math.PI / 4 : 0);
+      if (alpha > .002) {
+        const label = target !== null && note.end > note.time && note.time <= time && appearance.label !== '×'
+          ? this.fretText[Math.round(x)] : appearance.label;
+        this.noteLabels.add(label, x, y, z + .13, .5, .36, alpha);
+        const markers = appearance.markers;
+        for (let m = 0; m < markers.length; m++) {
+          this.noteLabels.add(markers[m], x + (m - (markers.length - 1) / 2) * .33,
+            y + .26, z + .13, .34, .21, alpha);
+        }
+      }
+      if (note.end - Math.max(time, note.time) > (target === null ? .09 : 0)) {
+        const tailX = target === null ? x : fretAt(note, Math.min(time + spawnSeconds, note.end));
+        const dx = x - tailX, dz = z - tailZ;
+        this.instance(this.tails, tailCount++, (x + tailX) / 2, y, (z + tailZ) / 2, open ? 3.9 : target === null ? .12 : .18, .045,
+          Math.max(.01, Math.hypot(dx, dz)), color, Math.atan2(dx, dz));
+        if (target !== null && note.end <= time + spawnSeconds) {
+          const endAlpha = noteOpacity(-tailZ, depth);
+          const endLabel = note.slide_to != null ? this.fretText[target] : target >= note.fret ? '↗' : '↘';
+          this.noteLabels.add(endLabel, tailX, y, tailZ + .13, .42, .3, endAlpha);
+        }
       }
       headCount++;
     }

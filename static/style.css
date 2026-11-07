@@ -23,6 +23,13 @@ header { min-height: 92px; display: flex; align-items: center; justify-content: 
 .secondary-button { border: 1px solid #34454e; color: #c8ddd9; padding: 10px 15px; border-radius: 6px; background: #142129; white-space: nowrap; font-size: 12px; }
 .secondary-button:hover { background: #1e3038; border-color: #52746f; }
 .muted { color: #8499a8; font-size: 12px; line-height: 1.6; }
+.note-techniques { color: #9bb2bf; font-size: 11px; }
+.note-techniques summary { cursor: pointer; color: #c4d9df; }
+.note-techniques dl { display: grid; gap: 6px; margin: 12px 0; }
+.note-techniques dl > div { display: flex; align-items: baseline; gap: 7px; }
+.note-techniques dt { min-width: 21px; font-weight: 700; color: #edf8fa; }
+.note-techniques dd { margin: 0; }
+.note-techniques p { line-height: 1.5; margin: 0 0 12px; }
 .library { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-top: 30px; }
 .library-heading { display: flex; align-items: center; justify-content: space-between; gap: 20px; }
 .library-heading h1 { margin-bottom: 8px; }

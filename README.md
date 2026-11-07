@@ -48,22 +48,25 @@ sessions, `--file "C:\path\to\song.song"` preloads a file without a picker.
 
 ## Build a portable ZIP
 
-Double-click **Build Portable.cmd** in the project root. Build on Windows x64
-with [uv](https://docs.astral.sh/uv/) and Node.js/npm installed. The first build
-downloads the locked Python build dependencies and, if missing, the vgmstream
-decoder. Each build installs Three.js from `package-lock.json` and packages the
-current working tree, including uncommitted changes.
+On Windows x64, double-click **Build Portable.cmd**. On Linux x86_64, run
+`uv run --locked --group build python scripts/build_portable.py` from the project
+root. Build on the same OS as the ZIP you want, with [uv](https://docs.astral.sh/uv/)
+and Node.js/npm installed. The first build downloads the locked Python build
+dependencies and, if missing, the vgmstream decoder. Each build installs Three.js
+from `package-lock.json` and packages the current working tree, including
+uncommitted changes.
 
-The shareable result is **`dist/TabPlayer-0.1.0-windows-x64.zip`** (the version
-comes from `pyproject.toml`). Send that ZIP to your friend. They extract the
-whole folder somewhere writable and double-click **Start Player.cmd** inside it.
-The build includes `TabPlayer.exe`, Python, runtime libraries, the browser assets,
-audio decoder and third-party notices. Running it needs Windows 10/11 x64 and a
-recent Chromium browser with WebGL 2; Python, Node.js, uv and internet access are
-not needed on the recipient's computer.
+The result is `dist/TabPlayer-0.1.0-windows-x64.zip` or
+`dist/TabPlayer-0.1.0-linux-x64.zip` (version comes from `pyproject.toml`).
+Windows users extract the folder and double-click **Start Player.cmd**. Linux
+users extract it and run `./start-player.sh` (or `./TabPlayer`). The Linux build
+includes the Linux executable, Python runtime, browser assets, static audio
+decoder and third-party notices. Linux builds require Linux x86_64; Windows builds
+require Windows x64. Playback needs a recent Chromium browser with WebGL 2.
+Python, Node.js, uv and internet access are not needed on the recipient's computer.
 
 The portable library and audio cache live in `.data/` and `.cache/` beside
-`TabPlayer.exe`. Keep the executable and `_internal/` together. No personal
+the launcher. Keep the executable and `_internal/` together. No personal
 library, song files or development cache is included in a build. To update, stop
 the player, extract the new ZIP into another folder, then copy `.data/` and,
 optionally, `.cache/` from the previous copy. Song paths must still exist.
@@ -88,8 +91,16 @@ uv run --locked --group build python scripts/build_portable.py
   retained. General ToneLib compatibility is not yet claimed: second voices,
   repeats, dotted notes, tuplets and audio alignment edits are outside this POC.
 - Windows Rocksmith 2014 archives with a bass arrangement. The full authored
-  difficulty is chosen per phrase. Notes and chords become ordinary note blocks;
-  technique-specific visuals and per-string chord sustain detail are omitted.
+  difficulty is chosen per phrase. Slap (S), pop (P), ghost/dead notes (×),
+  harmonics (H), pinch harmonics (PH) and palm mute (PM) are displayed, including
+  per-string chord techniques. Pitched (SL) and unpitched (US) slides follow
+  diagonal sustain trails; the moving head follows the fret path during playback
+  and seeking. Pitched trails show their destination fret, while unpitched trails
+  end with a direction arrow. **Note techniques** in the sidebar explains the
+  markers. Other techniques, such as bends, remain ordinary notes/sustains.
+  SNG stores the longest chord sustain and which strings sustain, rather than
+  individual string durations. Previously prepared charts refresh on their next
+  library play or file import. ToneLib technique support is unchanged.
 - A perspective fitted to a user-traced Rocksmith reference, with a finite,
   four-fret blue corridor. Notes and their labels fade in beyond its end. The
   lowest string is at the top (EADG or BEADG). A typical six-beat road preview is

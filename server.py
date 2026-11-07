@@ -19,13 +19,13 @@ from urllib.parse import parse_qs, urlsplit
 from urllib.request import urlopen
 
 from app_paths import DECODER, RESOURCE_ROOT, STATE_ROOT
-from importers import ImportFailure, read_rocksmith, read_tonelib
+from importers import CHART_VERSION, ImportFailure, read_rocksmith, read_tonelib
 from library import Library, MediaJobs, trim_cache
 
 ROOT = RESOURCE_ROOT
 CACHE = STATE_ROOT / ".cache/songs"
 IMPORT_LOCK = threading.Lock()
-CACHE_VERSION = b"tab-player-chart-v1\0"
+CACHE_VERSION = f"tab-player-chart-v{CHART_VERSION}\0".encode("ascii")
 
 
 def prepare(path: Path, original_name: str | None = None, *, arrangement: str | None = None) -> dict:
@@ -151,7 +151,7 @@ class Handler(BaseHTTPRequestHandler):
                 except OSError:
                     pass
             return self.json({"ok": True})
-        if path == "/api/library/folders/pick":
+        if path == "/api/library/folders/pick" and os.name == "nt":
             # The GUI runs on an STA thread in a child process. The server's
             # request threads never own GUI objects or block other requests.
             if not self.server.picker_lock.acquire(blocking=False):
@@ -247,6 +247,7 @@ class Handler(BaseHTTPRequestHandler):
         else:
             static = {"/": "index.html", "/app.js": "app.js", "/highway.js": "highway.js",
                       "/timeline.js": "timeline.js", "/style.css": "style.css", "/library.js": "library.js", "/virtual-list.js": "virtual-list.js",
+                      "/note-techniques.js": "note-techniques.js",
                       "/render-loop.js": "render-loop.js", "/label-batch.js": "label-batch.js",
                       "/render-resolution.js": "render-resolution.js", "/screen-lines.js": "screen-lines.js",
                       "/playback-clock.js": "playback-clock.js", "/frame-diagnostics.js": "frame-diagnostics.js",

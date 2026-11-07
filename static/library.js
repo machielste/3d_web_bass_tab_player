@@ -332,7 +332,7 @@ export class SongLibrary {
   }
 
   async browseFolder() {
-    $('browse-folder').disabled = true; $('folder-message').textContent = 'Choose a folder in the Windows dialog…';
+    $('browse-folder').disabled = true; $('folder-message').textContent = 'Choose a folder…';
     try {
       const result = await api('folders/pick', {});
       if (result.path) $('folder-path').value = result.path;
