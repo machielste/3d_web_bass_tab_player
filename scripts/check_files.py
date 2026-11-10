@@ -6,7 +6,9 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from importers import Psarc, parse_sng, read_tonelib
+from tabplayer.psarc import Psarc
+from tabplayer.sng import parse_sng
+from tabplayer.tonelib import read_tonelib
 
 working = Path(__file__).resolve().parents[1] / ".cache/checks"
 working.mkdir(parents=True, exist_ok=True)

@@ -14,8 +14,11 @@ import zlib
 
 from Crypto.Cipher import AES
 
-from importers import CHART_VERSION, PROFILE_KEY, ImportFailure, rocksmith_audio
-from library import ForwardReader, Library, MediaJobs, read_metadata, trim_cache
+from tabplayer.catalog import Library
+from tabplayer.chart import CHART_VERSION, ImportFailure
+from tabplayer.media import ForwardReader, MediaJobs, trim_cache
+from tabplayer.rocksmith import PROFILE_KEY, rocksmith_audio
+from tabplayer.scanner import read_metadata
 from test_importers import make_song
 
 
@@ -35,13 +38,13 @@ class LibraryTests(unittest.TestCase):
 
     def test_metadata_only_and_incremental_scan_survive_restart(self):
         self.library.add_root(str(self.folder))
-        with patch('library.read_metadata', wraps=read_metadata) as reader:
+        with patch('tabplayer.scanner.read_metadata', wraps=read_metadata) as reader:
             self.library.scan()
             self.library.scan()
             self.assertEqual(reader.call_count, 1)
         restarted = Library(self.base / 'catalog.sqlite3', self.base / 'media')
         self.assertEqual(restarted.page()['total'], 1)
-        with patch('library.read_metadata', side_effect=AssertionError('Unchanged archives must not be parsed')):
+        with patch('tabplayer.scanner.read_metadata', side_effect=AssertionError('Unchanged archives must not be parsed')):
             restarted.scan()
         self.assertEqual(restarted.page(query='tim fi')['total'], 1)
         self.assertEqual(list((self.base / 'media').iterdir()), [])
@@ -56,7 +59,7 @@ class LibraryTests(unittest.TestCase):
         make_song(child / 'second.song')
         self.library.add_root(str(self.folder))
         self.library.add_root(str(child))
-        with patch('library.read_metadata', wraps=read_metadata) as reader:
+        with patch('tabplayer.scanner.read_metadata', wraps=read_metadata) as reader:
             self.library.scan()
             self.assertEqual(reader.call_count, 2)
         self.assertEqual(self.library.page()['total'], 2)
@@ -127,7 +130,7 @@ class LibraryTests(unittest.TestCase):
             def assert_manifest(name):
                 if not name.startswith('manifests/'):
                     raise AssertionError('Metadata indexing read chart or audio data')
-        with patch('library.Psarc', Archive):
+        with patch('tabplayer.rocksmith.Psarc', Archive):
             result = read_metadata(Path('pack.psarc'))
         self.assertEqual([(s['title'], s['selector']) for s in result], [('A', 'a-main'), ('B', 'b-main')])
 
@@ -203,7 +206,7 @@ class LibraryTests(unittest.TestCase):
             order.append('play')
             return {'id': 'b' * 64}
 
-        with patch('library.make_preview', preview):
+        with patch('tabplayer.media.make_preview', preview):
             jobs = MediaJobs(self.library, prepare, self.base / 'songs', self.base / 'decoder.exe')
             first = jobs.submit('preview', song_id, 'client', 1)['job']
             self.assertTrue(entered.wait(3))
@@ -238,7 +241,7 @@ class LibraryTests(unittest.TestCase):
         for stem in songs:
             (self.folder / f'{stem}.psarc').write_bytes(b'fake')
         self.library.add_root(str(self.folder))
-        with patch('library.read_metadata', metadata):
+        with patch('tabplayer.scanner.read_metadata', metadata):
             self.library.scan()
         return {s['title'] + '/' + s['artist']: s['id'] for s in self.library.page()['items']}, metadata
 
@@ -286,7 +289,7 @@ class LibraryTests(unittest.TestCase):
         file = self.folder / 'a.psarc'
         stamp = file.stat()
         os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1000000000))
-        with patch('library.read_metadata', wraps=metadata) as reader:
+        with patch('tabplayer.scanner.read_metadata', wraps=metadata) as reader:
             self.library.scan()
             self.assertEqual(reader.call_count, 1)
         self.assertEqual(self.favorites(), ['Song/Band'])
@@ -298,13 +301,13 @@ class LibraryTests(unittest.TestCase):
         file = self.folder / 'a.psarc'
         stamp = file.stat()
         os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1000000000))
-        with patch('library.read_metadata', side_effect=PermissionError('locked')):
+        with patch('tabplayer.scanner.read_metadata', side_effect=PermissionError('locked')):
             self.library.scan()
         self.assertEqual(self.library.status()['skipped'], 2)
         self.assertEqual(self.favorites(), ['Song/Band'])
         # Neither file changed again: the next scan must still read both.
         songs = {'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass'), 'new': ('New', 'Band', 'NewKey', 'urn:x:new_bass')}
-        with patch('library.read_metadata', lambda path: [dict(metadata(file)[0], title=songs[path.stem][0], selector=songs[path.stem][3])]):
+        with patch('tabplayer.scanner.read_metadata', lambda path: [dict(metadata(file)[0], title=songs[path.stem][0], selector=songs[path.stem][3])]):
             self.library.scan()
         self.assertEqual(self.library.status()['skipped'], 0)
         self.assertEqual(self.library.page()['total'], 2)
@@ -317,7 +320,7 @@ class LibraryTests(unittest.TestCase):
         for attempt, reader in enumerate((ImportFailure('Invalid PSARC table of contents.'), metadata)):
             stamp = file.stat()
             os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1000000000))
-            with patch('library.read_metadata', side_effect=reader):
+            with patch('tabplayer.scanner.read_metadata', side_effect=reader):
                 self.library.scan()
             self.assertEqual(self.favorites(), ['Song/Band'] if attempt else [])
         self.assertEqual(self.library.page()['total'], 1)
@@ -343,7 +346,7 @@ class LibraryTests(unittest.TestCase):
         for stem in 'abc':
             (self.folder / f'{stem}.psarc').write_bytes(b'fake')
         self.library.add_root(str(self.folder))
-        with patch('library.read_metadata', metadata):
+        with patch('tabplayer.scanner.read_metadata', metadata):
             self.library.scan()
         status = self.library.status()
         self.assertEqual((status['error'], status['skipped']), ('', 1))

@@ -11,7 +11,7 @@
   retained under `.tools/vgmstream/`. The launcher downloads the official release.
 - RS2IR Converter by Jeremy Terhune:
   https://github.com/jermn007/rs2ir-converter — MIT. Its PSARC and SNG layout
-  explanations informed `importers.py`; its notice is retained in
+  explanations informed `tabplayer/psarc.py` and `tabplayer/sng.py`; its notice is retained in
   `LICENSE-RS2IR.txt`. The complete converter is not a runtime dependency.
 - RocksmithToolkit: https://github.com/rscustom/rocksmith-custom-song-toolkit —
   reference for Rocksmith 2014 chart layout and phrase difficulty semantics.

@@ -113,6 +113,7 @@ def main():
             *[(ROOT / "node_modules/three/examples/jsm/lines" / name, "node_modules/three/examples/jsm/lines")
               for name in ("LineSegments2.js", "LineSegmentsGeometry.js", "LineMaterial.js")],
             (ROOT / ".tools/vgmstream", ".tools/vgmstream"),
+            (ROOT / "scripts/pick_folder.ps1", "scripts"),
         ]
         for source, destination in assets:
             command.extend(("--add-data", f"{source}:{destination}"))

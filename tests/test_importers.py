@@ -5,8 +5,10 @@ import zipfile
 from io import BytesIO
 from pathlib import Path
 
-from importers import ImportFailure, full_difficulty_notes, read_tonelib
-from server import byte_range
+from tabplayer.chart import ImportFailure
+from tabplayer.sng import full_difficulty_notes
+from tabplayer.tonelib import read_tonelib
+from tabplayer.web import byte_range
 
 
 def make_song(path, *, extra="", tied_fret=0):

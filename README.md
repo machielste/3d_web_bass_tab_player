@@ -152,6 +152,25 @@ and 4 GiB for full-song audio; assets used in the last ten minutes are protected
 Cleanup runs when new assets are created, at most once per 30 seconds. All local
 state, generated files, `.tools/`, `.venv/` and `node_modules/` are ignored by Git.
 
+## Project layout
+
+- `server.py` — entry point; everything else lives in the `tabplayer/` package:
+  - `app.py` (startup), `web.py` (HTTP API and file serving), `paths.py`
+  - `chart.py` (the normalized chart), `tonelib.py`, `psarc.py`, `sng.py`,
+    `rocksmith.py` (importers), `charts.py` (prepared-song cache)
+  - `catalog.py` (library database and search), `scanner.py` (folder
+    indexing), `favorites.py` (favorites import), `media.py` (previews and
+    play jobs)
+- `static/` — the browser UI as plain ES modules, no build step:
+  - `app.js` (player view and transport), `highway.js` with `timeline.js`,
+    `label-batch.js`, `screen-lines.js`, `note-techniques.js` (3D rendering)
+  - `library.js` with `song-row.js`, `song-preview.js`, `song-folders.js`,
+    `virtual-list.js`, `api.js` (library view)
+  - `render-loop.js`, `playback-clock.js`, `render-resolution.js`,
+    `render-stats.js`, `frame-diagnostics.js` (frame pacing and diagnostics)
+- `tests/` — Python (`unittest`) and JavaScript (`node --test`) suites.
+- `scripts/` — launcher, portable build and its checks, calibration tools.
+
 ## Verify
 
 ```powershell

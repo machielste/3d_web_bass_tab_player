@@ -5,7 +5,8 @@ import zlib
 
 from Crypto.Cipher import AES
 
-from importers import ImportFailure, parse_sng
+from tabplayer.chart import ImportFailure
+from tabplayer.sng import parse_sng
 
 
 def sng_note(*, mask=0x00800000, time=1, string=0, fret=5, sustain=1,
