@@ -354,6 +354,48 @@ class LibraryTests(unittest.TestCase):
                          [('Later', 'Band', ''), ('a', '', '1979')])
         self.assertEqual(self.library.page(query='1979')['total'], 1)
 
+    def test_revision_only_moves_when_the_catalog_changes(self):
+        ids, metadata = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
+        revision = self.library.status()['revision']
+        self.assertEqual(self.library.page()['revision'], revision)
+        with patch('tabplayer.scanner.read_metadata', metadata):
+            self.library.scan()
+        self.assertEqual(self.library.status()['revision'], revision)
+        self.assertEqual(self.library.set_favorite(ids['Song/Band'], True)['revision'], revision + 1)
+        self.assertEqual(self.library.set_favorite(ids['Song/Band'], True)['revision'], revision + 1)
+        (self.folder / 'b.psarc').write_bytes(b'fake')
+        with patch('tabplayer.scanner.read_metadata', lambda path: [dict(metadata(self.folder / 'a.psarc')[0], title='New', selector='n')]):
+            self.library.scan()
+        self.assertGreater(self.library.status()['revision'], revision + 1)
+        self.assertEqual(self.library.page()['total'], 2)
+
+    def test_reindexed_and_removed_songs_leave_no_stale_search_rows(self):
+        ids, metadata = self.catalog({'a': ('Oldname', 'Band', 'SongKey', 'urn:x:song_bass')})
+        file = self.folder / 'a.psarc'
+        stamp = file.stat()
+        os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1000000000))
+        with patch('tabplayer.scanner.read_metadata', lambda path: [dict(metadata(path)[0], title='Newname')]):
+            self.library.scan()
+        self.assertEqual((self.library.page(query='oldname')['total'], self.library.page(query='newname')['total']), (0, 1))
+        with self.library.connect() as db:
+            self.assertEqual(db.execute('SELECT count(*) FROM song_search').fetchone()[0], 1)
+
+    def test_search_rows_from_an_older_catalog_are_migrated(self):
+        ids, metadata = self.catalog({'a': ('Oldname', 'Band', 'SongKey', 'urn:x:song_bass')})
+        with self.library.connect() as db:
+            db.execute('DELETE FROM song_search')
+            db.execute('INSERT INTO song_search(rowid,id,words) VALUES (7,?,?)', (ids['Oldname/Band'], 'Oldname Band'))
+            db.execute('PRAGMA user_version=0')
+        reopened = Library(self.base / 'catalog.sqlite3', self.base / 'media')
+        self.assertEqual(reopened.page(query='oldname')['total'], 1)
+        file = self.folder / 'a.psarc'
+        stamp = file.stat()
+        os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1000000000))
+        with patch('tabplayer.scanner.read_metadata', lambda path: [dict(metadata(path)[0], title='Newname')]):
+            reopened.scan()
+        self.assertEqual((reopened.page(query='oldname')['total'], reopened.page(query='newname')['total']), (0, 1))
+        reopened.close()
+
     def wait_job(self, jobs, key):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:

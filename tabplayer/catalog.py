@@ -20,7 +20,7 @@ from .favorites import favorite_records, match_favorites
 from .media import trim_cache
 from .paths import canonical, identity
 from .psarc import Psarc
-from .scanner import Scanner
+from .scanner import Scanner, search_row
 
 PAGE_LIMIT = 100
 MAX_SNAPSHOTS = 12
@@ -79,6 +79,13 @@ class Library:
             db.executescript(SCHEMA)
             if "REFERENCES" in db.execute("SELECT sql FROM sqlite_master WHERE name='favorites'").fetchone()[0]:
                 db.executescript(DETACH_FAVORITES)
+            if db.execute("PRAGMA user_version").fetchone()[0] < 1:
+                # Search rows are now found by a rowid derived from the song id.
+                rows = {search_row(r["id"]): (r["id"], r["words"]) for r in db.execute("SELECT id,words FROM song_search")}
+                db.execute("DELETE FROM song_search")
+                db.executemany("INSERT INTO song_search(rowid,id,words) VALUES (?,?,?)",
+                               [(row, *values) for row, values in rows.items()])
+                db.execute("PRAGMA user_version=1")
         self.scanner = Scanner(self)
         self.interactive = self.scanner.interactive
 
@@ -87,6 +94,7 @@ class Library:
         db = sqlite3.connect(self.database, timeout=15)
         db.row_factory = sqlite3.Row
         db.execute("PRAGMA foreign_keys=ON")
+        db.execute("PRAGMA synchronous=NORMAL")  # Safe with WAL; avoids a disk flush per commit.
         try:
             with db:
                 yield db
@@ -97,6 +105,10 @@ class Library:
     def bump_revision(db):
         """Tell open library views that their results may be out of date."""
         db.execute("UPDATE settings SET value=value+1 WHERE key='revision'")
+
+    @staticmethod
+    def revision(db) -> int:
+        return db.execute("SELECT value FROM settings WHERE key='revision'").fetchone()[0]
 
     # Folders and scanning
 
@@ -133,7 +145,7 @@ class Library:
             count = db.execute(f"SELECT count(*) FROM songs s WHERE {LISTED}").fetchone()[0]
             skipped = db.execute("SELECT count(*) FROM files f WHERE f.error!='' "
                                  "AND EXISTS (SELECT 1 FROM root_files WHERE file=f.id)").fetchone()[0]
-            revision = db.execute("SELECT value FROM settings WHERE key='revision'").fetchone()[0]
+            revision = self.revision(db)
         return dict(self.scanner.snapshot(), roots=roots, total=count, skipped=skipped, revision=revision)
 
     def errors(self) -> list[dict]:
@@ -147,12 +159,10 @@ class Library:
         with self.connect() as db:
             if not db.execute("SELECT 1 FROM songs WHERE id=?", (song_id,)).fetchone():
                 raise ImportFailure("This song is no longer in the library.")
-            if favorite:
-                db.execute("INSERT OR IGNORE INTO favorites(song) VALUES (?)", (song_id,))
-            else:
-                db.execute("DELETE FROM favorites WHERE song=?", (song_id,))
-            self.bump_revision(db)
-        return {"id": song_id, "favorite": bool(favorite)}
+            change = "INSERT OR IGNORE INTO favorites(song) VALUES (?)" if favorite else "DELETE FROM favorites WHERE song=?"
+            if db.execute(change, (song_id,)).rowcount:
+                self.bump_revision(db)
+            return {"id": song_id, "favorite": bool(favorite), "revision": self.revision(db)}
 
     def import_favorites(self, content: bytes) -> dict:
         """Mark the songs named by a Rocksmith profile or a JSON song list."""
@@ -164,8 +174,9 @@ class Library:
                 songs.append(dict(id=row["id"], title=row["title"], artist=row["artist"],
                                   song_key=metadata.get("song_key", ""), selector=metadata.get("selector", "")))
             matched, unmatched = match_favorites(records, songs)
-            db.executemany("INSERT OR IGNORE INTO favorites(song) VALUES (?)", ((song_id,) for song_id in matched))
-            self.bump_revision(db)
+            added = db.executemany("INSERT OR IGNORE INTO favorites(song) VALUES (?)", [(song_id,) for song_id in matched])
+            if added.rowcount > 0:
+                self.bump_revision(db)
         return {"matched": len(matched), "unmatched": unmatched, "total": len(records)}
 
     # Browsing
@@ -174,8 +185,10 @@ class Library:
              limit=PAGE_LIMIT, anchor="", selected="") -> dict:
         """One page of a result list. The first request of a view takes a
         snapshot of the matching ids, so later pages stay in a stable order
-        while files are still being indexed."""
+        while files are still being indexed. That first page also carries the
+        catalog revision its snapshot is at least as new as."""
         offset, limit = max(0, offset), min(PAGE_LIMIT, max(1, limit))
+        revision = None
         with self.snapshot_lock:
             ids = self.snapshots.get(snapshot)
             if ids is not None:
@@ -183,7 +196,7 @@ class Library:
         if ids is None:
             if snapshot:
                 raise ImportFailure("This library view expired. Refresh the list.")
-            ids = self._search(query, sort, format, favorites)
+            ids, revision = self._search(query, sort, format, favorites)
             snapshot = uuid.uuid4().hex
             with self.snapshot_lock:
                 self.snapshots[snapshot] = ids
@@ -191,13 +204,13 @@ class Library:
                     self.snapshots.popitem(last=False)
         wanted = ids[offset:offset + limit]
         rows = self._rows(wanted + ([selected] if selected in ids and selected not in wanted else []))
-        return dict(snapshot=snapshot, total=len(ids), offset=offset,
+        return dict(snapshot=snapshot, revision=revision, total=len(ids), offset=offset,
                     anchor_index=ids.index(anchor) if anchor in ids else -1,
                     selected_index=ids.index(selected) if selected in ids else -1,
                     selected_item=rows.get(selected),
                     items=[rows.get(i, dict(UNAVAILABLE, id=i)) for i in wanted])
 
-    def _search(self, query: str, sort: str, format: str, favorites: bool) -> list[str]:
+    def _search(self, query: str, sort: str, format: str, favorites: bool) -> tuple[list[str], int]:
         order = "s.artist_sort,s.title_sort,s.id" if sort == "artist" else "s.title_sort,s.id"
         where, args = [LISTED], []
         if favorites:
@@ -210,7 +223,8 @@ class Library:
             where.append("s.format=?")
             args.append(format)
         with self.connect() as db:
-            return [r[0] for r in db.execute(f"SELECT s.id FROM songs s WHERE {' AND '.join(where)} ORDER BY {order}", args)]
+            revision = self.revision(db)  # Read first: a change in between only causes one extra reload.
+            return [r[0] for r in db.execute(f"SELECT s.id FROM songs s WHERE {' AND '.join(where)} ORDER BY {order}", args)], revision
 
     def _rows(self, ids: list[str]) -> dict[str, dict]:
         rows = {}

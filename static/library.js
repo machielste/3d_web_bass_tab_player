@@ -135,10 +135,14 @@ export class SongLibrary {
 
   async toggleFavorite(song) {
     try {
-      await api('favorites', { id: song.id, favorite: !song.favorite });
-      song.favorite = !song.favorite;
+      const result = await api('favorites', { id: song.id, favorite: !song.favorite });
+      song.favorite = result.favorite;
       if (this.selected?.id === song.id) this.selected.favorite = song.favorite;
-      await this.refresh(true);
+      // Only a favorites-only view changes its rows; elsewhere the heart is enough.
+      if ($('library-favorites').checked) { await this.refresh(true); return; }
+      // Nothing else changed meanwhile, so this view is still up to date.
+      if (result.revision === this.revision + 1) this.revision = result.revision;
+      this.scheduleRender();
     } catch (error) { this.notice(error.message, true); }
   }
 
@@ -174,7 +178,7 @@ export class SongLibrary {
       if (generation !== this.generation) return;
       this.pages.clear(); this.pending.clear();
       this.pageError = false; this.refreshing = false;
-      this.snapshot = result.snapshot; this.total = result.total;
+      this.snapshot = result.snapshot; this.total = result.total; this.revision = result.revision;
       this.selectedIndex = result.selected_index;
       this.pages.set(0, result.items);
       $('catalog-spacer').style.height = `${this.total * ROW_HEIGHT}px`;
@@ -281,13 +285,12 @@ export class SongLibrary {
     if (this.polling) return;
     this.polling = true;
     try {
-      const status = await api('status'), previous = this.status;
-      this.status = status;
+      const status = await api('status');
       $('scan-status').textContent = status.error ? `Folder check failed: ${status.error}`
         : status.scanning ? `Checking folders · ${status.checked.toLocaleString()} files · ${status.indexed.toLocaleString()} updated`
         : `${status.total.toLocaleString()} songs in your library`;
       this.folders.update(status);
-      if (this.resultsChanged(previous, status)) {
+      if (this.resultsChanged(status)) {
         if (this.visible) { await this.refresh(true); this.lastCatalogRefresh = Date.now(); }
         else this.needsRefresh = true;
       }
@@ -297,14 +300,11 @@ export class SongLibrary {
     this.statusTimer = setTimeout(() => this.pollStatus(), this.visible ? VISIBLE_POLL_MS : HIDDEN_POLL_MS);
   }
 
-  // Whether the list should be reloaded. While a scan runs, new songs appear
-  // at most every few seconds rather than on every poll.
-  resultsChanged(previous, status) {
-    const grew = status.total > (previous?.total || 0);
-    const firstSongs = !this.total && grew;
-    const scanFinished = previous?.scanning && !status.scanning;
-    const edited = previous !== undefined && previous.revision !== status.revision && !status.scanning;
-    const scanProgress = status.scanning && grew && Date.now() - (this.lastCatalogRefresh || 0) > SCAN_REFRESH_MS;
-    return firstSongs || scanFinished || edited || scanProgress;
+  // Whether the list is older than the catalog and should be reloaded now.
+  // While a scan runs, new songs appear at most every few seconds.
+  resultsChanged(status) {
+    if (this.refreshing || status.revision === this.revision) return false;
+    if (!status.scanning || !this.total) return true;
+    return Date.now() - (this.lastCatalogRefresh || 0) > SCAN_REFRESH_MS;
   }
 }

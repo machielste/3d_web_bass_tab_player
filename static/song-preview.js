@@ -23,7 +23,10 @@ export class SongPreview {
   stop() {
     clearTimeout(this.timer);
     this.selection++;
-    this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load();
+    if (this.audio.hasAttribute('src')) { this.audio.pause(); this.audio.removeAttribute('src'); this.audio.load(); }
+    // Arrowing through the list requests nothing, so there is nothing to cancel.
+    if (!this.requested) return;
+    this.requested = false;
     api('preview/cancel', { client: this.client, selection: this.selection }).catch(() => {});
   }
 
@@ -38,6 +41,7 @@ export class SongPreview {
     const current = () => this.isVisible() && selection === this.selection;
     this.status('Loading preview…');
     try {
+      this.requested = true;
       const { job } = await api('preview', { id: song.id, client: this.client, selection });
       if (!current()) return;
       const result = await waitJob(job, current);
