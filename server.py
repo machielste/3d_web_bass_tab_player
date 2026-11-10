@@ -132,7 +132,8 @@ class Handler(BaseHTTPRequestHandler):
             self.json({"error": str(error)}, 422)
         except Exception:
             traceback.print_exc()
-            self.json({"error": "This file could not be opened by the prototype. Try another .song or _p.psarc file."}, 422)
+            self.json({"error": "The library request failed." if parts.path.startswith("/api/library/") else
+                       "This file could not be opened by the prototype. Try another .song or _p.psarc file."}, 422)
 
     def local_request(self):
         return self.headers.get("Host") in (f"127.0.0.1:{self.server.server_port}", f"localhost:{self.server.server_port}")
@@ -147,12 +148,18 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(library.import_favorites(self.rfile.read(length)))
         if not 0 <= length <= 8192:
             raise ImportFailure("The library request is too large.")
-        body = json.loads(self.rfile.read(length) or b"{}")
+        try:
+            body = json.loads(self.rfile.read(length) or b"{}")
+            if not isinstance(body, dict):
+                raise ValueError
+        except ValueError:
+            raise ImportFailure("The library request is invalid.") from None
         if path == "/api/library/favorites":
             return self.json(library.set_favorite(str(body.get("id", "")), bool(body.get("favorite"))))
         if path == "/api/library/folders/pick/cancel":
             process = self.server.picker_process
             if process is not None and process.poll() is None:
+                process.cancelled = True
                 try:
                     process.terminate()
                 except OSError:
@@ -173,6 +180,8 @@ class Handler(BaseHTTPRequestHandler):
                     process.kill()
                     process.communicate()
                     raise ImportFailure("The folder picker timed out. You can paste the folder path instead.") from None
+                if getattr(process, "cancelled", False):
+                    return self.json({"path": ""})  # Closing the dialog is not a failure.
                 if process.returncode:
                     raise ImportFailure("The Windows folder picker could not open.")
                 return self.json(json.loads(output.decode("utf-8-sig")))

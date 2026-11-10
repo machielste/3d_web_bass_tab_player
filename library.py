@@ -470,9 +470,16 @@ class Library:
             data = Psarc(Path(song["path"])).read(entry)
             with Image.open(io.BytesIO(data)) as image:
                 image = ImageOps.fit(image.convert("RGB"), (256, 256), method=Image.Resampling.LANCZOS)
-                temp = output.with_suffix(".tmp")
-                image.save(temp, format="JPEG", quality=85)
-                temp.replace(output)
+                # Two requests may render the same cover; each needs its own file.
+                temp = output.with_name(f"{key}.{uuid.uuid4().hex}.tmp")
+                try:
+                    image.save(temp, format="JPEG", quality=85)
+                    temp.replace(output)
+                except OSError:
+                    if not output.exists():  # Otherwise the other request already published it.
+                        raise
+                finally:
+                    temp.unlink(missing_ok=True)
             trim_cache(self.media, "*.jpg", 64 * 1024 * 1024)
         return output
 

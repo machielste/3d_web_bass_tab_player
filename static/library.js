@@ -51,7 +51,7 @@ export class SongLibrary {
     this.selected = null; this.selectedIndex = -1; this.visible = true;
     this.client = crypto.randomUUID(); this.audio = $('preview-audio');
     this.audio.volume = .4;
-    this.previewEnabled = localStorage.getItem('song-previews') !== 'off';
+    try { this.previewEnabled = localStorage.getItem('song-previews') !== 'off'; } catch { this.previewEnabled = true; }
     $('preview-enabled').checked = this.previewEnabled;
     this.audio.addEventListener('ended', () => this.previewMessage('Preview finished'));
     $('song-list').addEventListener('scroll', () => this.scheduleRender(), { passive: true });
@@ -84,7 +84,7 @@ export class SongLibrary {
     });
     $('preview-enabled').addEventListener('change', () => {
       this.previewEnabled = $('preview-enabled').checked;
-      localStorage.setItem('song-previews', this.previewEnabled ? 'on' : 'off');
+      try { localStorage.setItem('song-previews', this.previewEnabled ? 'on' : 'off'); } catch { /* The current session still works. */ }
       this.stopPreview();
       if (this.previewEnabled && this.selected) this.preview(this.selected, this.selection);
       else this.previewMessage('Previews off');
@@ -192,7 +192,7 @@ export class SongLibrary {
     const list = $('song-list');
     const top = Math.floor(list.scrollTop / ROW_HEIGHT);
     const anchor = preserve ? this.item(top)?.id || '' : '';
-    const remainder = list.scrollTop % ROW_HEIGHT;
+    const position = list.scrollTop, remainder = position % ROW_HEIGHT;
     if (!preserve) {
       this.stopPreview(); this.selected = null;
       $('song-detail').hidden = true; $('no-selection').hidden = false;
@@ -210,7 +210,8 @@ export class SongLibrary {
       this.selectedIndex = result.selected_index;
       this.pages.set(0, result.items);
       $('catalog-spacer').style.height = `${this.total * ROW_HEIGHT}px`;
-      list.scrollTop = result.anchor_index >= 0 ? result.anchor_index * ROW_HEIGHT + remainder : 0;
+      // Without a known top row (still loading, or removed) a preserving refresh stays put.
+      list.scrollTop = result.anchor_index >= 0 ? result.anchor_index * ROW_HEIGHT + remainder : preserve ? position : 0;
       $('result-count').textContent = `${this.total.toLocaleString()} ${this.total === 1 ? 'song' : 'songs'}`;
       $('library-empty').hidden = this.total > 0;
       this.notice();

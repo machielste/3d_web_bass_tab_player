@@ -96,8 +96,10 @@ async function play() {
   }
 }
 
-async function showSong(song, autoplay = true) {
+async function showSong(song, autoplay = true, current = () => true) {
   await ensureHighway();
+  // The first song also loads the renderer; the request can be abandoned meanwhile.
+  if (!current()) return;
   highway.setSong(song);
   chart = song;
   motionClock.reset();
@@ -131,7 +133,7 @@ library = new SongLibrary(async song => {
     const { job } = await api('play', { id: song.id });
     const result = await waitJob(job, () => id === request);
     if (!result || id !== request) return;
-    await showSong(result);
+    await showSong(result, true, () => id === request);
   } catch (error) {
     if (id === request) message(error.message || 'Could not open this song.', true);
   } finally { if (id === request) { loading = false; updateState(); } }
@@ -158,7 +160,7 @@ $('file').addEventListener('change', async () => {
     const document = await response.json();
     if (id !== request) return;
     if (!response.ok) throw new Error(document.error || 'This song could not be opened.');
-    await showSong(document);
+    await showSong(document, true, () => id === request);
   } catch (error) {
     if (id === request) message(error.message || 'Could not open the selected file.', true);
   } finally {
