@@ -16,7 +16,7 @@ from Crypto.Cipher import AES
 
 from tabplayer.catalog import Library
 from tabplayer.chart import CHART_VERSION, ImportFailure
-from tabplayer.media import ForwardReader, MediaJobs, trim_cache
+from tabplayer.media import ForwardReader, MediaJobs, remove_leftovers, trim_cache
 from tabplayer.rocksmith import PROFILE_KEY, rocksmith_audio
 from tabplayer.scanner import read_metadata
 from test_importers import make_song
@@ -395,6 +395,32 @@ class LibraryTests(unittest.TestCase):
             reopened.scan()
         self.assertEqual((reopened.page(query='oldname')['total'], reopened.page(query='newname')['total']), (0, 1))
         reopened.close()
+
+    def test_removed_folders_leave_no_rows_and_favorites_return_with_the_folder(self):
+        ids, metadata = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
+        self.library.set_favorite(ids['Song/Band'], True)
+        self.library.remove_root(self.library.status()['roots'][0]['id'])
+        self.library.scan()
+        with self.library.connect() as db:
+            counts = [db.execute(f'SELECT count(*) FROM {table}').fetchone()[0] for table in ('files', 'songs', 'song_search')]
+        self.assertEqual(counts, [0, 0, 0])
+        self.library.add_root(str(self.folder))
+        with patch('tabplayer.scanner.read_metadata', metadata):
+            self.library.scan()
+        self.assertEqual(self.favorites(), ['Song/Band'])
+        self.assertEqual(self.library.page(query='song')['total'], 1)
+
+    def test_only_old_leftovers_of_a_killed_run_are_removed(self):
+        media = self.base / 'media'
+        old, recent, clip = media / 'preview-old', media / 'preview-recent', media / 'kept.wav'
+        for folder in (old, recent):
+            folder.mkdir()
+            (folder / 'source.wem').write_bytes(b'partial')
+        clip.write_bytes(b'clip')
+        for item in (old, clip):
+            os.utime(item, (time.time() - 7200, time.time() - 7200))
+        remove_leftovers(media, 'preview-*', '*.tmp')
+        self.assertEqual(sorted(p.name for p in media.iterdir()), ['kept.wav', 'preview-recent'])
 
     def wait_job(self, jobs, key):
         deadline = time.monotonic() + 5

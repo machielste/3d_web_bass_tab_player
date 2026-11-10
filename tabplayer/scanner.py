@@ -93,12 +93,25 @@ class Scanner:
             processed = set()  # Overlapping roots index a shared file once.
             for root in roots:
                 self._scan_root(root, processed)
+            if not self.closed.is_set():
+                self._prune()
         except Exception as error:
             with self.state_lock:
                 self.progress["error"] = str(error)
         finally:
             with self.state_lock:
                 self.progress.update(scanning=False, current="", elapsed=round(time.monotonic() - started, 3))
+
+    def _prune(self):
+        """Forget files that no folder contains any more (a removed folder or
+        a deleted file). Nothing listed changes. Favorites are kept, so they
+        return if the song does."""
+        unlisted = "NOT IN (SELECT file FROM root_files)"
+        with self.library.connect() as db:
+            songs = db.execute(f"SELECT id FROM songs WHERE file {unlisted}").fetchall()
+            db.executemany("DELETE FROM song_search WHERE rowid=?", [(search_row(song_id),) for (song_id,) in songs])
+            db.execute(f"DELETE FROM songs WHERE file {unlisted}")
+            db.execute(f"DELETE FROM files WHERE id {unlisted}")
 
     def _scan_root(self, root, processed: set):
         """Reconcile one folder. The revision only moves when something

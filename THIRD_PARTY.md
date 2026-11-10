@@ -6,9 +6,10 @@
   Installed in the project virtual environment.
 - Pillow: https://python-pillow.org/ — MIT-CMU/HPND and bundled library notices.
   Used for library artwork; installed in the project virtual environment.
-- vgmstream r2168 Windows x64: https://github.com/vgmstream/vgmstream — ISC and
-  bundled codec licenses. The original distribution and its `COPYING` file are
-  retained under `.tools/vgmstream/`. The launcher downloads the official release.
+- vgmstream r2168 (Windows x64, Linux x86_64): https://github.com/vgmstream/vgmstream —
+  ISC and bundled codec licenses. The original distribution and its `COPYING` file are
+  retained under `.tools/vgmstream/`. The launcher and the portable build download
+  the official release and verify its SHA-256 checksum.
 - RS2IR Converter by Jeremy Terhune:
   https://github.com/jermn007/rs2ir-converter — MIT. Its PSARC and SNG layout
   explanations informed `tabplayer/psarc.py` and `tabplayer/sng.py`; its notice is retained in

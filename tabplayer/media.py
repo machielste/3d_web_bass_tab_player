@@ -25,6 +25,7 @@ PREVIEW_TIMEOUT = 45
 PREVIEW_BUDGET = 256 * 1024 * 1024
 SWEEP_INTERVAL = 30
 RECENT_SECONDS = 600
+LEFTOVER_SECONDS = 3600
 MAX_JOBS = 128
 MAX_CLIENTS = 64
 CACHE_SWEEP_LOCK = threading.Lock()
@@ -52,6 +53,22 @@ def trim_cache(folder: Path, pattern: str, budget: int):
             try:
                 file.unlink()
                 total -= stat.st_size
+            except OSError:
+                pass
+
+
+def remove_leftovers(folder: Path, *patterns: str):
+    """Delete work files and folders that a killed or crashed run left behind.
+    Recent ones are kept: another player may share this state folder."""
+    for pattern in patterns:
+        for item in folder.glob(pattern):
+            try:
+                if time.time() - item.stat().st_mtime < LEFTOVER_SECONDS:
+                    continue
+                if item.is_dir():
+                    shutil.rmtree(item)
+                else:
+                    item.unlink()
             except OSError:
                 pass
 

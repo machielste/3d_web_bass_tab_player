@@ -10,7 +10,7 @@ from urllib.request import urlopen
 
 from . import charts
 from .catalog import Library
-from .media import MediaJobs
+from .media import MediaJobs, remove_leftovers
 from .paths import DECODER, STATE_ROOT
 from .web import LocalServer
 
@@ -41,6 +41,10 @@ def main():
         webbrowser.open(url + song)
         print(f"Tab Player is already running: {url}", flush=True)
         return
+    # Only the player that owns the port tidies up after earlier runs.
+    remove_leftovers(charts.CACHE, "preparing-*")
+    remove_leftovers(STATE_ROOT / ".cache/incoming", "*")
+    remove_leftovers(STATE_ROOT / ".cache/library", "preview-*", "*.tmp")
     server.library = Library(STATE_ROOT / ".data/library.sqlite3", STATE_ROOT / ".cache/library")
     server.jobs = MediaJobs(server.library, charts.prepare, charts.CACHE, DECODER)
     server.library.start()

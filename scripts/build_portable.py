@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import importlib.metadata
+import io
 import os
 import platform
 import shutil
@@ -19,15 +21,43 @@ from check_portable import check_portable
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DECODER_URLS = {
-    "win32": "https://github.com/vgmstream/vgmstream/releases/download/r2168/vgmstream-win64.zip",
-    # The project's official Linux CLI distribution is a static nightly build.
-    "linux": "https://github.com/vgmstream/vgmstream-releases/releases/download/nightly/vgmstream-linux-cli.tar.gz",
+# One fixed vgmstream release for both platforms, verified by SHA-256.
+DECODER_RELEASE = "https://github.com/vgmstream/vgmstream/releases/download/r2168/"
+DECODERS = {
+    "win32": ("vgmstream-win64.zip", "692d45070852a35c1fa42726aa3c9de528e44eec925d37d99b1074256b99a229"),
+    "linux": ("vgmstream-linux.zip", "2dfdfddda68e0e36e62f20dc050a4e45f4bc3318c7efeadf8a063df646d57c84"),
 }
+# The Linux archive is the static executable alone; its notice comes from the same tag.
+DECODER_NOTICE = ("https://raw.githubusercontent.com/vgmstream/vgmstream/r2168/COPYING",
+                  "fcc26d35c4c4365e31f21734f846e4ee362ff0b57ba696085605a7b4768d8763")
+MAX_DOWNLOAD = 64 * 1024 * 1024
 
 
 def run(*args: str):
     subprocess.run(args, cwd=ROOT, check=True)
+
+
+def download(url: str, sha256: str) -> bytes:
+    with urlopen(url, timeout=60) as source:
+        data = source.read(MAX_DOWNLOAD + 1)
+    if len(data) > MAX_DOWNLOAD or hashlib.sha256(data).hexdigest() != sha256:
+        raise RuntimeError(f"The download does not match its expected checksum: {url}")
+    return data
+
+
+def fetch_decoder(decoder: Path, target: str = sys.platform):
+    """Download and unpack the pinned decoder release into a folder."""
+    name, sha256 = DECODERS[target]
+    with tempfile.TemporaryDirectory(prefix="decoder-", dir=decoder.parent) as temp:
+        unpacked = Path(temp) / "unpacked"
+        with zipfile.ZipFile(io.BytesIO(download(DECODER_RELEASE + name, sha256))) as package:
+            package.extractall(unpacked)
+        if not (unpacked / "COPYING").is_file():
+            (unpacked / "COPYING").write_bytes(download(*DECODER_NOTICE))
+        if target == "linux":
+            (unpacked / "vgmstream-cli").chmod(0o755)  # ZIP extraction drops the mode.
+        # Retain the official distribution, including its DLLs and notices.
+        shutil.copytree(unpacked, decoder, dirs_exist_ok=True)
 
 
 def prepare_assets():
@@ -42,20 +72,7 @@ def prepare_assets():
     if not (decoder / executable).is_file():
         print("Downloading the Rocksmith audio decoder...", flush=True)
         decoder.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(prefix="decoder-", dir=decoder.parent) as temp:
-            archive = Path(temp) / "vgmstream.zip"
-            with urlopen(DECODER_URLS[sys.platform], timeout=60) as source, archive.open("wb") as target:
-                shutil.copyfileobj(source, target)
-            unpacked = Path(temp) / "unpacked"
-            if sys.platform == "win32":
-                with zipfile.ZipFile(archive) as package:
-                    package.extractall(unpacked)
-            else:
-                import tarfile
-                with tarfile.open(archive, "r:gz") as package:
-                    package.extractall(unpacked, filter="data")
-            # Retain the official distribution, including its DLLs and notices.
-            shutil.copytree(Path(temp) / "unpacked", decoder, dirs_exist_ok=True)
+        fetch_decoder(decoder)
     required = [
         decoder / executable, decoder / "COPYING",
         ROOT / "node_modules/three/build/three.module.js",
