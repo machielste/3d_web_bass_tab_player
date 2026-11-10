@@ -108,12 +108,21 @@ class Library:
               CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, file TEXT REFERENCES files(id),
                 title TEXT, artist TEXT, album TEXT, duration REAL, tuning TEXT, format TEXT,
                 title_sort TEXT, artist_sort TEXT, metadata TEXT, prepared TEXT);
-              CREATE TABLE IF NOT EXISTS favorites (song TEXT PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE);
+              CREATE TABLE IF NOT EXISTS favorites (song TEXT PRIMARY KEY);
               CREATE INDEX IF NOT EXISTS songs_title ON songs(title_sort,id);
               CREATE INDEX IF NOT EXISTS songs_artist ON songs(artist_sort,title_sort,id);
               CREATE INDEX IF NOT EXISTS songs_file ON songs(file);
               CREATE VIRTUAL TABLE IF NOT EXISTS song_search USING fts5(id UNINDEXED, words, prefix='2 3 4');
             """)
+            # Favorites once cascaded with their song row, so a file that briefly
+            # failed to index lost them. Song ids are stable; keep favorites apart.
+            if "REFERENCES" in db.execute("SELECT sql FROM sqlite_master WHERE name='favorites'").fetchone()[0]:
+                db.executescript("""
+                  CREATE TABLE favorites_kept (song TEXT PRIMARY KEY);
+                  INSERT INTO favorites_kept SELECT song FROM favorites;
+                  DROP TABLE favorites;
+                  ALTER TABLE favorites_kept RENAME TO favorites;
+                """)
 
     @contextmanager
     def connect(self):
@@ -258,28 +267,51 @@ class Library:
             records = read_metadata(source)
             if not records:
                 error = "No supported bass arrangement"
+        except OSError as failure:
+            # A locked, syncing or briefly unreachable file says nothing about
+            # its contents. Keep what is known and read it again on the next scan.
+            self._unreadable(full, file_id, str(failure)[:300] or "Could not read the file")
+            return
         except Exception as failure:
             records, error = [], str(failure)[:300] or "Could not read metadata"
+        try:
+            self._store(source, full, file_id, stamp, records, error)
+        except sqlite3.OperationalError:
+            raise  # The catalog itself is unavailable; this is not the file's fault.
+        except Exception as failure:
+            # One odd manifest must never stop the files after it being indexed.
+            self._store(source, full, file_id, stamp, [], str(failure)[:300] or "Could not store metadata")
+        with self.state_lock:
+            self.progress["indexed"] += 1
+
+    def _unreadable(self, full, file_id, error):
+        with self.connect() as db:
+            # The stored size/mtime never match a real file (or stay at their
+            # older values), so the next scan retries without the file changing.
+            db.execute("INSERT INTO files(id,path,size,mtime,version,error) VALUES (?,?,-1,-1,?,?) ON CONFLICT(id) DO UPDATE SET error=excluded.error",
+                       (file_id, full, INDEX_VERSION, error))
+            self._revision(db)
+
+    def _store(self, source, full, file_id, stamp, records, error):
+        text = lambda value: value if isinstance(value, str) else "" if value is None else str(value)
         with self.connect() as db:
             db.execute("INSERT INTO files(id,path,size,mtime,version,error) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,version=excluded.version,error=excluded.error",
                        (file_id, full, stamp.st_size, stamp.st_mtime_ns, INDEX_VERSION, error))
-            old_ids = [r[0] for r in db.execute("SELECT id FROM songs WHERE file=?", (file_id,))]
-            # Song ids are stable per file and arrangement; keep favorites across re-indexing.
-            favorites = {r[0] for r in db.execute("SELECT f.song FROM favorites f JOIN songs s ON s.id=f.song WHERE s.file=?", (file_id,))}
-            for song_id in old_ids:
+            # Song ids are stable per file and arrangement, so favorites (kept
+            # in their own table) reattach when a song is indexed again.
+            for (song_id,) in db.execute("SELECT id FROM songs WHERE file=?", (file_id,)).fetchall():
                 db.execute("DELETE FROM song_search WHERE id=?", (song_id,))
             db.execute("DELETE FROM songs WHERE file=?", (file_id,))
             for record in records:
+                # Manifests are third-party JSON: names can be null or numbers.
+                record = dict(record, selector=text(record["selector"]), title=text(record["title"]) or source.stem,
+                              artist=text(record["artist"]), album=text(record["album"]))
                 song_id = identity(file_id + record["selector"])
                 db.execute("INSERT INTO songs(id,file,title,artist,album,duration,tuning,format,title_sort,artist_sort,metadata) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
                            (song_id, file_id, record["title"], record["artist"], record["album"], record["duration"], json.dumps(record["tuning"]), record["format"], record["title"].casefold(), record["artist"].casefold(), json.dumps(record)))
                 words = " ".join([record["title"], record["artist"], record["album"], "".join(record["tuning"])])
                 db.execute("INSERT INTO song_search(id,words) VALUES (?,?)", (song_id, words))
-                if song_id in favorites:
-                    db.execute("INSERT OR IGNORE INTO favorites(song) VALUES (?)", (song_id,))
             self._revision(db)
-        with self.state_lock:
-            self.progress["indexed"] += 1
 
     def set_favorite(self, song_id, favorite):
         with self.connect() as db:

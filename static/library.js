@@ -1,4 +1,4 @@
-import { visibleRange, ROW_HEIGHT, PAGE_SIZE, formatTime } from './virtual-list.js';
+import { visibleRange, liveSong, ROW_HEIGHT, PAGE_SIZE, formatTime } from './virtual-list.js';
 
 const $ = id => document.getElementById(id);
 const pause = milliseconds => new Promise(resolve => setTimeout(resolve, milliseconds));
@@ -277,11 +277,12 @@ export class SongLibrary {
           const favorite = node('button', `favorite-button${song.favorite ? ' is-favorite' : ''}`, song.favorite ? '♥' : '♡');
           favorite.type = 'button'; favorite.title = song.favorite ? 'Remove from favorites' : 'Add to favorites';
           favorite.setAttribute('aria-label', favorite.title); favorite.setAttribute('aria-pressed', String(!!song.favorite));
-          favorite.addEventListener('click', event => { event.stopPropagation(); this.toggleFavorite(song); });
+          const live = () => liveSong(this.item(index), song);
+          favorite.addEventListener('click', event => { event.stopPropagation(); this.toggleFavorite(live()); });
           row.append(favorite);
           row.classList.toggle('unavailable', !song.available);
-          row.addEventListener('click', () => { list.focus({ preventScroll: true }); this.select(song, index); });
-          row.addEventListener('dblclick', () => { this.select(song, index); this.playSelected(); });
+          row.addEventListener('click', () => { list.focus({ preventScroll: true }); this.select(live(), index); });
+          row.addEventListener('dblclick', () => { this.select(live(), index); this.playSelected(); });
         } else {
           row.append(node('div', 'row-skeleton'));
         }

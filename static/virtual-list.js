@@ -8,6 +8,12 @@ export function visibleRange(scrollTop, height, total, overscan = 4) {
   return { start: Math.min(start, total), end };
 }
 
+// A refresh replaces the page objects while matching rows stay mounted. Row
+// handlers must act on the current record, not the one the row was built from.
+export function liveSong(current, built) {
+  return current?.id === built.id ? current : built;
+}
+
 export function formatTime(seconds) {
   const safe = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
   return `${Math.floor(safe / 60)}:${String(Math.floor(safe % 60)).padStart(2, '0')}`;

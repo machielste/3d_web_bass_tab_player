@@ -291,6 +291,66 @@ class LibraryTests(unittest.TestCase):
             self.assertEqual(reader.call_count, 1)
         self.assertEqual(self.favorites(), ['Song/Band'])
 
+    def test_unreadable_file_is_retried_unchanged_and_keeps_its_songs_and_favorites(self):
+        ids, metadata = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
+        self.library.set_favorite(ids['Song/Band'], True)
+        (self.folder / 'new.psarc').write_bytes(b'fake')
+        file = self.folder / 'a.psarc'
+        stamp = file.stat()
+        os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1000000000))
+        with patch('library.read_metadata', side_effect=PermissionError('locked')):
+            self.library.scan()
+        self.assertEqual(self.library.status()['skipped'], 2)
+        self.assertEqual(self.favorites(), ['Song/Band'])
+        # Neither file changed again: the next scan must still read both.
+        songs = {'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass'), 'new': ('New', 'Band', 'NewKey', 'urn:x:new_bass')}
+        with patch('library.read_metadata', lambda path: [dict(metadata(file)[0], title=songs[path.stem][0], selector=songs[path.stem][3])]):
+            self.library.scan()
+        self.assertEqual(self.library.status()['skipped'], 0)
+        self.assertEqual(self.library.page()['total'], 2)
+        self.assertEqual(self.favorites(), ['Song/Band'])
+
+    def test_favorites_return_after_a_file_was_briefly_unparseable(self):
+        ids, metadata = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
+        self.library.set_favorite(ids['Song/Band'], True)
+        file = self.folder / 'a.psarc'
+        for attempt, reader in enumerate((ImportFailure('Invalid PSARC table of contents.'), metadata)):
+            stamp = file.stat()
+            os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1000000000))
+            with patch('library.read_metadata', side_effect=reader):
+                self.library.scan()
+            self.assertEqual(self.favorites(), ['Song/Band'] if attempt else [])
+        self.assertEqual(self.library.page()['total'], 1)
+
+    def test_favorites_from_an_older_catalog_are_migrated(self):
+        ids, _ = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
+        with self.library.connect() as db:
+            db.executescript("""DROP TABLE favorites;
+              CREATE TABLE favorites (song TEXT PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE);""")
+            db.execute('INSERT INTO favorites VALUES (?)', (ids['Song/Band'],))
+        reopened = Library(self.base / 'catalog.sqlite3', self.base / 'media')
+        with reopened.connect() as db:
+            self.assertNotIn('REFERENCES', db.execute("SELECT sql FROM sqlite_master WHERE name='favorites'").fetchone()[0])
+        self.assertEqual([s['title'] for s in reopened.page(favorites=True)['items']], ['Song'])
+        reopened.close()
+
+    def test_odd_manifest_values_never_stop_the_files_after_them(self):
+        def metadata(path):
+            names = dict(title=None, artist=None, album=1979) if path.stem == 'a' else dict(title='Later', artist='Band', album='')
+            # Two songs sharing one selector cannot both be stored.
+            return [dict(selector='', duration=1, tuning=['E', 'A', 'D', 'G'], format='Rocksmith 2014', cover=None, **names)] * (2 if path.stem == 'b' else 1)
+        self.source.unlink()
+        for stem in 'abc':
+            (self.folder / f'{stem}.psarc').write_bytes(b'fake')
+        self.library.add_root(str(self.folder))
+        with patch('library.read_metadata', metadata):
+            self.library.scan()
+        status = self.library.status()
+        self.assertEqual((status['error'], status['skipped']), ('', 1))
+        self.assertEqual(sorted((s['title'], s['artist'], s['album']) for s in self.library.page()['items']),
+                         [('Later', 'Band', ''), ('a', '', '1979')])
+        self.assertEqual(self.library.page(query='1979')['total'], 1)
+
     def wait_job(self, jobs, key):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
