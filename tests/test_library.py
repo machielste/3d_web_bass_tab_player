@@ -10,7 +10,11 @@ import wave
 from pathlib import Path
 from unittest.mock import patch
 
-from importers import CHART_VERSION, ImportFailure, rocksmith_audio
+import zlib
+
+from Crypto.Cipher import AES
+
+from importers import CHART_VERSION, PROFILE_KEY, ImportFailure, rocksmith_audio
 from library import ForwardReader, Library, MediaJobs, read_metadata, trim_cache
 from test_importers import make_song
 
@@ -223,6 +227,69 @@ class LibraryTests(unittest.TestCase):
         self.assertFalse(old.exists())
         self.assertTrue(recent.exists())
         self.assertTrue(untouched.exists())
+
+    def catalog(self, songs):
+        """Index fake Rocksmith files: {stem: (title, artist, song_key, selector)}."""
+        def metadata(path):
+            title, artist, song_key, selector = songs[path.stem]
+            return [dict(selector=selector, title=title, artist=artist, album='', duration=1, tuning=['E', 'A', 'D', 'G'],
+                         format='Rocksmith 2014', cover=None, song_key=song_key, attrs={})]
+        self.source.unlink()
+        for stem in songs:
+            (self.folder / f'{stem}.psarc').write_bytes(b'fake')
+        self.library.add_root(str(self.folder))
+        with patch('library.read_metadata', metadata):
+            self.library.scan()
+        return {s['title'] + '/' + s['artist']: s['id'] for s in self.library.page()['items']}, metadata
+
+    def favorites(self):
+        return sorted(s['title'] + '/' + s['artist'] for s in self.library.page(favorites=True)['items'])
+
+    def test_favorite_import_requires_matching_artist_and_ignores_unrelated_strings(self):
+        self.catalog({'a': ('Somebody to Love', 'Queen', '', 'urn:x:queenstl_bass'),
+                      'b': ('Somebody to Love', 'Jefferson Airplane', '', 'urn:x:jastl_bass'),
+                      'c': ('Fantasy', 'Earth, Wind & Fire', '', 'urn:x:ewffantasy_bass')})
+        export = {'version': '1.0', 'name': 'Fantasy', 'songs': [
+            {'title': 'Somebody to Love', 'artist': 'Queen'},
+            {'title': 'Fantasy', 'artist': 'Aldo Nova'}]}
+        result = self.library.import_favorites(json.dumps(export).encode())
+        self.assertEqual(self.favorites(), ['Somebody to Love/Queen'])
+        self.assertEqual((result['matched'], result['unmatched'], result['total']), (1, 1, 2))
+
+    def test_favorite_import_matches_song_key_lists_including_numbered_arrangements(self):
+        self.catalog({'a': ('Feel', 'Blind', '', 'urn:application:musicgame-song:blinfeel_bass2'),
+                      'b': ('Wing', 'Jimi', 'JimiWing', 'urn:application:musicgame-song:other_bass'),
+                      'c': ('Other', 'Band', '', 'urn:application:musicgame-song:other2_bass')})
+        result = self.library.import_favorites(json.dumps({'FavoritesListRoot': {'FavoritesList': ['blinFeel', 'JimiWing', 'Missing']}}).encode())
+        self.assertEqual(self.favorites(), ['Feel/Blind', 'Wing/Jimi'])
+        self.assertEqual((result['matched'], result['unmatched']), (2, 1))
+
+    def test_favorite_import_reads_an_encrypted_profile_and_ignores_its_song_lists(self):
+        self.catalog({'a': ('Wing', 'Jimi', 'JimiWing', 'urn:x:jimiwing_bass'),
+                      'b': ('Feel', 'Blind', 'blinFeel', 'urn:x:blinfeel_bass')})
+        payload = json.dumps({'FavoritesListRoot': {'FavoritesList': ['JimiWing']},
+                              'SongListsRoot': {'SongLists': [['blinFeel']]}}).encode() + b'\0'
+        compressed = zlib.compress(payload)
+        compressed += bytes(-len(compressed) % 16)
+        profile = b'EVAS' + bytes(12) + struct.pack('<I', len(payload)) + AES.new(PROFILE_KEY, AES.MODE_ECB).encrypt(compressed)
+        result = self.library.import_favorites(profile)
+        self.assertEqual(self.favorites(), ['Wing/Jimi'])
+        self.assertEqual((result['matched'], result['unmatched']), (1, 0))
+        with self.assertRaisesRegex(ImportFailure, 'profile'):
+            self.library.import_favorites(profile[:-16])
+        with self.assertRaisesRegex(ImportFailure, 'profile'):
+            self.library.import_favorites(b'not a profile')
+
+    def test_favorites_survive_reindexing_a_changed_file(self):
+        ids, metadata = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
+        self.library.set_favorite(ids['Song/Band'], True)
+        file = self.folder / 'a.psarc'
+        stamp = file.stat()
+        os.utime(file, ns=(stamp.st_atime_ns, stamp.st_mtime_ns + 1000000000))
+        with patch('library.read_metadata', wraps=metadata) as reader:
+            self.library.scan()
+            self.assertEqual(reader.call_count, 1)
+        self.assertEqual(self.favorites(), ['Song/Band'])
 
     def wait_job(self, jobs, key):
         deadline = time.monotonic() + 5

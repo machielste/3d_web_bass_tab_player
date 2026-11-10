@@ -148,6 +148,27 @@ def read_tonelib(path: Path, destination: Path) -> dict:
                          "duration": now, "audio_file": audio_name})
 
 
+PROFILE_KEY = bytes.fromhex("728B369E24ED0134768511021812AFC0A3C25D02065F166B4BCC58CD2644F29E")
+
+
+def read_profile(data: bytes) -> dict:
+    """Decode a Rocksmith 2014 *_PRFLDB save: 16-byte EVAS header, uint32 JSON
+    size, then AES-256-ECB encrypted zlib data (layout as in rsrtools/0x0L)."""
+    if len(data) < 20 or data[:4] != b"EVAS" or (len(data) - 20) % 16:
+        raise ImportFailure("Choose a Rocksmith profile (*_PRFLDB) file.")
+    size = struct.unpack("<I", data[16:20])[0]
+    if size > 64 * 1024 * 1024:
+        raise ImportFailure("The Rocksmith profile is too large.")
+    try:
+        inflater = zlib.decompressobj()
+        payload = inflater.decompress(AES.new(PROFILE_KEY, AES.MODE_ECB).decrypt(data[20:]), size + 1)
+        if len(payload) != size:
+            raise ValueError("Unexpected profile size")
+        return json.loads(payload.rstrip(b"\0").decode("utf-8"))
+    except (ValueError, zlib.error):
+        raise ImportFailure("This Rocksmith profile could not be read.") from None
+
+
 class Psarc:
     """Read just the requested archive entries, without unpacking the whole DLC."""
 

@@ -61,7 +61,9 @@ export class SongLibrary {
       clearTimeout(this.searchTimer);
       this.searchTimer = setTimeout(() => this.refresh(), 120);
     });
-    for (const id of ['library-sort', 'library-format']) $(id).addEventListener('change', () => this.refresh());
+    for (const id of ['library-sort', 'library-format', 'library-favorites']) $(id).addEventListener('change', () => this.refresh());
+    $('import-favorites').addEventListener('click', () => $('favorites-file').click());
+    $('favorites-file').addEventListener('change', () => this.importFavorites());
     $('refresh-library').addEventListener('click', () => this.refresh(true));
     $('folders').addEventListener('click', () => $('folder-dialog').showModal());
     $('empty-add-folder').addEventListener('click', () => $('folder-dialog').showModal());
@@ -164,6 +166,28 @@ export class SongLibrary {
     await this.onPlay(this.selected);
   }
 
+  async toggleFavorite(song) {
+    try {
+      await api('favorites', { id: song.id, favorite: !song.favorite });
+      song.favorite = !song.favorite;
+      if (this.selected?.id === song.id) this.selected.favorite = song.favorite;
+      await this.refresh(true);
+    } catch (error) { this.notice(error.message, true); }
+  }
+
+  async importFavorites() {
+    const input = $('favorites-file'), file = input.files[0];
+    if (!file) return;
+    try {
+      const response = await fetch('/api/library/favorites/import', { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: file });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || 'The favorites could not be imported.');
+      this.notice(`Imported ${result.matched} favorites; ${result.unmatched} songs did not match the library.`);
+      await this.refresh(true);
+    } catch (error) { this.notice(error.message, true); }
+    finally { input.value = ''; }
+  }
+
   async refresh(preserve = false) {
     const list = $('song-list');
     const top = Math.floor(list.scrollTop / ROW_HEIGHT);
@@ -177,7 +201,7 @@ export class SongLibrary {
     this.refreshing = true;
     if (!preserve) this.notice('Loading library…');
     try {
-      const params = new URLSearchParams({ q: $('library-search').value, sort: $('library-sort').value, format: $('library-format').value, anchor, selected: this.selected?.id || '' });
+      const params = new URLSearchParams({ q: $('library-search').value, sort: $('library-sort').value, format: $('library-format').value, favorites: $('library-favorites').checked ? '1' : '', anchor, selected: this.selected?.id || '' });
       const result = await api(`songs?${params}`);
       if (generation !== this.generation) return;
       this.pages.clear(); this.pending.clear();
@@ -250,6 +274,11 @@ export class SongLibrary {
           const info = node('div', 'row-info');
           info.append(node('span', 'row-title', song.title), node('span', 'row-artist', [song.artist || 'Unknown artist', song.album].filter(Boolean).join(' · ')));
           row.append(info, node('span', 'row-tuning', song.tuning.join(' ')), node('span', 'row-duration', formatTime(song.duration)));
+          const favorite = node('button', `favorite-button${song.favorite ? ' is-favorite' : ''}`, song.favorite ? '♥' : '♡');
+          favorite.type = 'button'; favorite.title = song.favorite ? 'Remove from favorites' : 'Add to favorites';
+          favorite.setAttribute('aria-label', favorite.title); favorite.setAttribute('aria-pressed', String(!!song.favorite));
+          favorite.addEventListener('click', event => { event.stopPropagation(); this.toggleFavorite(song); });
+          row.append(favorite);
           row.classList.toggle('unavailable', !song.available);
           row.addEventListener('click', () => { list.focus({ preventScroll: true }); this.select(song, index); });
           row.addEventListener('dblclick', () => { this.select(song, index); this.playSelected(); });
@@ -258,6 +287,16 @@ export class SongLibrary {
         }
       }
       const selected = !!song && song.id === this.selected?.id;
+      if (song) {
+        const favorite = row.querySelector('.favorite-button');
+        favorite?.classList.toggle('is-favorite', !!song.favorite);
+        if (favorite) {
+          favorite.textContent = song.favorite ? '♥' : '♡';
+          favorite.title = song.favorite ? 'Remove from favorites' : 'Add to favorites';
+          favorite.setAttribute('aria-label', favorite.title);
+          favorite.setAttribute('aria-pressed', String(!!song.favorite));
+        }
+      }
       row.classList.toggle('selected', selected);
       row.setAttribute('aria-selected', String(selected));
       rows.push(row);

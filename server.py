@@ -139,10 +139,17 @@ class Handler(BaseHTTPRequestHandler):
 
     def library_post(self, path):
         length = int(self.headers.get("Content-Length", "0"))
+        library, jobs = self.server.library, self.server.jobs
+        if path == "/api/library/favorites/import":
+            # Raw file body: a Rocksmith profile (*_PRFLDB) or a JSON song list.
+            if not 0 < length <= 16 * 1024 * 1024:
+                raise ImportFailure("Choose a Rocksmith profile or song list smaller than 16 MB.")
+            return self.json(library.import_favorites(self.rfile.read(length)))
         if not 0 <= length <= 8192:
             raise ImportFailure("The library request is too large.")
         body = json.loads(self.rfile.read(length) or b"{}")
-        library, jobs = self.server.library, self.server.jobs
+        if path == "/api/library/favorites":
+            return self.json(library.set_favorite(str(body.get("id", "")), bool(body.get("favorite"))))
         if path == "/api/library/folders/pick/cancel":
             process = self.server.picker_process
             if process is not None and process.poll() is None:
@@ -207,7 +214,7 @@ class Handler(BaseHTTPRequestHandler):
                     return self.json({"items": self.server.library.errors()})
                 if path == "/api/library/songs":
                     value = lambda key, default="": query.get(key, [default])[0]
-                    return self.json(self.server.library.page(query=value("q"), sort=value("sort"), format=value("format"), snapshot=value("snapshot"), offset=int(value("offset", "0")), anchor=value("anchor"), selected=value("selected")))
+                    return self.json(self.server.library.page(query=value("q"), sort=value("sort"), format=value("format"), favorites=value("favorites") == "1", snapshot=value("snapshot"), offset=int(value("offset", "0")), anchor=value("anchor"), selected=value("selected")))
                 if path.startswith("/api/library/jobs/"):
                     return self.json(self.server.jobs.get(path.rsplit("/", 1)[-1]))
                 return self.json({"error": "Not found"}, 404)

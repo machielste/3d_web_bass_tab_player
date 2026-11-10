@@ -21,7 +21,12 @@ Songs appear during the first background scan. Later launches open the saved
 catalog immediately and check for new or changed files in the background.
 
 Search by song, artist, album or tuning (for example `EADG`). Search matches word
-prefixes. Sort by title or artist, or filter by source format. Click a row or
+prefixes. Sort by title or artist, filter by source format, or tick **Favorites
+only**. Use the heart on a song row to add or remove it from favorites. Choose
+**Import favorites…** and pick your Rocksmith profile, the `*_PRFLDB` file in
+`Steam\userdata\<id>\221680\remote`, to copy its in-game favorites. A JSON song
+list also works; SongKeys are matched first, then title and artist. The import
+only adds favorites and reports songs it could not match. Click a row or
 use ↑/↓ to select it. The selected song previews after a short delay; the
 checkbox turns automatic previews off. Press Enter, double-click a row, or use
 **Play song** to open its chart. **Library** returns to browsing and pauses the

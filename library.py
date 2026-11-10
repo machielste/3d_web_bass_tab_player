@@ -23,7 +23,7 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
-from importers import CHART_VERSION, ImportFailure, Psarc, rocksmith_audio, rocksmith_bass, string_names
+from importers import CHART_VERSION, ImportFailure, Psarc, read_profile, rocksmith_audio, rocksmith_bass, string_names
 
 INDEX_VERSION = 1
 EXCLUDED = {".git", ".cache", ".data", ".tools", ".venv", "node_modules", "$recycle.bin", "system volume information"}
@@ -56,6 +56,7 @@ def read_metadata(path: Path) -> list[dict]:
                               artist=attrs.get("ArtistName", ""), album=attrs.get("AlbumName", ""),
                               duration=float(attrs.get("SongLength", 0)), tuning=string_names(tuning),
                               format="Rocksmith 2014", cover=cover,
+                              song_key=attrs.get("SongKey", ""),
                               attrs={k: attrs[k] for k in ("SongBank", "PreviewBankPath") if k in attrs})
         return list(songs.values())
     with zipfile.ZipFile(path) as archive:
@@ -107,6 +108,7 @@ class Library:
               CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, file TEXT REFERENCES files(id),
                 title TEXT, artist TEXT, album TEXT, duration REAL, tuning TEXT, format TEXT,
                 title_sort TEXT, artist_sort TEXT, metadata TEXT, prepared TEXT);
+              CREATE TABLE IF NOT EXISTS favorites (song TEXT PRIMARY KEY REFERENCES songs(id) ON DELETE CASCADE);
               CREATE INDEX IF NOT EXISTS songs_title ON songs(title_sort,id);
               CREATE INDEX IF NOT EXISTS songs_artist ON songs(artist_sort,title_sort,id);
               CREATE INDEX IF NOT EXISTS songs_file ON songs(file);
@@ -262,6 +264,8 @@ class Library:
             db.execute("INSERT INTO files(id,path,size,mtime,version,error) VALUES (?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,version=excluded.version,error=excluded.error",
                        (file_id, full, stamp.st_size, stamp.st_mtime_ns, INDEX_VERSION, error))
             old_ids = [r[0] for r in db.execute("SELECT id FROM songs WHERE file=?", (file_id,))]
+            # Song ids are stable per file and arrangement; keep favorites across re-indexing.
+            favorites = {r[0] for r in db.execute("SELECT f.song FROM favorites f JOIN songs s ON s.id=f.song WHERE s.file=?", (file_id,))}
             for song_id in old_ids:
                 db.execute("DELETE FROM song_search WHERE id=?", (song_id,))
             db.execute("DELETE FROM songs WHERE file=?", (file_id,))
@@ -271,11 +275,89 @@ class Library:
                            (song_id, file_id, record["title"], record["artist"], record["album"], record["duration"], json.dumps(record["tuning"]), record["format"], record["title"].casefold(), record["artist"].casefold(), json.dumps(record)))
                 words = " ".join([record["title"], record["artist"], record["album"], "".join(record["tuning"])])
                 db.execute("INSERT INTO song_search(id,words) VALUES (?,?)", (song_id, words))
+                if song_id in favorites:
+                    db.execute("INSERT OR IGNORE INTO favorites(song) VALUES (?)", (song_id,))
             self._revision(db)
         with self.state_lock:
             self.progress["indexed"] += 1
 
-    def page(self, *, query="", sort="title", format="", snapshot="", offset=0, limit=100, anchor="", selected=""):
+    def set_favorite(self, song_id, favorite):
+        with self.connect() as db:
+            if not db.execute("SELECT 1 FROM songs WHERE id=?", (song_id,)).fetchone():
+                raise ImportFailure("This song is no longer in the library.")
+            if favorite:
+                db.execute("INSERT OR IGNORE INTO favorites(song) VALUES (?)", (song_id,))
+            else:
+                db.execute("DELETE FROM favorites WHERE song=?", (song_id,))
+            self._revision(db)
+        return {"id": song_id, "favorite": bool(favorite)}
+
+    def import_favorites(self, content: bytes):
+        if content[:4] == b"EVAS":
+            data = read_profile(content)
+        else:
+            try:
+                data = json.loads(content.decode("utf-8-sig"))
+            except (ValueError, UnicodeDecodeError):
+                raise ImportFailure("Choose a Rocksmith profile (*_PRFLDB) or a JSON song list.") from None
+        # A profile also holds song lists and other SongKey lists; use only favorites.
+        favorites = data.get("FavoritesListRoot") if isinstance(data, dict) else None
+        if isinstance(favorites, dict) and isinstance(favorites.get("FavoritesList"), list):
+            data = favorites["FavoritesList"]
+        # Records are (title, artist, song_key). Song objects are recognized by
+        # their fields; a bare string is only a song when it is a list member
+        # (a list of SongKeys or titles), never an unrelated field value.
+        records = []
+        text = lambda value: value.strip() if isinstance(value, str) else ""
+        def collect(value):
+            if isinstance(value, dict):
+                title = text(value.get("Title") or value.get("title") or value.get("SongName") or value.get("song"))
+                artist = text(value.get("Artist") or value.get("artist") or value.get("ArtistName"))
+                song_key = text(value.get("SongKey") or value.get("song_key"))
+                if title or song_key: records.append((title, artist, song_key))
+                else:
+                    for child in value.values(): collect(child)
+            elif isinstance(value, list):
+                for child in value:
+                    if isinstance(child, str):
+                        if child.strip(): records.append((child.strip(), "", child.strip()))
+                    else: collect(child)
+        collect(data)
+        if not records:
+            raise ImportFailure("The JSON export contains no recognizable songs.")
+        norm = lambda value: re.sub(r"[^\w]+", " ", value.casefold()).strip()
+        asset_key = lambda value: re.sub(r"[^a-z0-9]", "", re.sub(r"_(bass|lead|rhythm|combo)\d*$", "", value.rsplit(":", 1)[-1], flags=re.I).casefold())
+        with self.connect() as db:
+            songs = list(db.execute("SELECT id,title,artist,metadata FROM songs WHERE EXISTS(SELECT 1 FROM root_files WHERE file=songs.file)"))
+            by_name = {}
+            by_key = {}
+            by_asset = {}
+            for song in songs:
+                by_name.setdefault((norm(song["title"]), norm(song["artist"])), []).append(song["id"])
+                metadata = json.loads(song["metadata"])
+                song_key = metadata.get("song_key", "")
+                if song_key: by_key.setdefault(song_key.casefold(), []).append(song["id"])
+                selector = metadata.get("selector", "")
+                if selector: by_asset.setdefault(asset_key(selector), []).append(song["id"])
+            by_title = {}
+            for song in songs:
+                by_title.setdefault(norm(song["title"]), []).append(song["id"])
+            matched, unmatched = set(), 0
+            for title, artist, song_key in records:
+                hits = []
+                if song_key:
+                    hits = by_key.get(song_key.casefold()) or by_asset.get(asset_key(song_key)) or []
+                if not hits and title:
+                    # With an artist, require it to match: titles are shared
+                    # across artists. Title-only lookups apply without one.
+                    hits = by_name.get((norm(title), norm(artist)), []) if artist else by_title.get(norm(title), [])
+                if hits: matched.update(hits)
+                else: unmatched += 1
+            db.executemany("INSERT OR IGNORE INTO favorites(song) VALUES (?)", ((song_id,) for song_id in matched))
+            self._revision(db)
+        return {"matched": len(matched), "unmatched": unmatched, "total": len(records)}
+
+    def page(self, *, query="", sort="title", format="", favorites=False, snapshot="", offset=0, limit=100, anchor="", selected=""):
         offset, limit = max(0, offset), min(100, max(1, limit))
         with self.snapshot_lock:
             ids = self.snapshots.get(snapshot)
@@ -286,6 +368,7 @@ class Library:
                 raise ImportFailure("This library view expired. Refresh the list.")
             order = "s.artist_sort,s.title_sort,s.id" if sort == "artist" else "s.title_sort,s.id"
             where, args = ["EXISTS(SELECT 1 FROM root_files WHERE file=s.file)"], []
+            if favorites: where.append("EXISTS(SELECT 1 FROM favorites WHERE song=s.id)")
             terms = re.findall(r"\w+", query[:200], flags=re.UNICODE)
             if terms:
                 where.append("s.id IN (SELECT id FROM song_search WHERE song_search MATCH ?)")
@@ -305,7 +388,7 @@ class Library:
         rows = {}
         if requested:
             with self.connect() as db:
-                for row in db.execute(f"SELECT s.id,s.title,s.artist,s.album,s.duration,s.tuning,s.format,json_extract(s.metadata,'$.cover') AS cover,f.path,f.size,f.mtime,EXISTS(SELECT 1 FROM root_files WHERE file=s.file AND present=1) AS available FROM songs s JOIN files f ON s.file=f.id WHERE s.id IN ({','.join('?' for _ in requested)})", requested):
+                for row in db.execute(f"SELECT s.id,s.title,s.artist,s.album,s.duration,s.tuning,s.format,json_extract(s.metadata,'$.cover') AS cover,f.path,f.size,f.mtime,EXISTS(SELECT 1 FROM root_files WHERE file=s.file AND present=1) AS available,EXISTS(SELECT 1 FROM favorites WHERE song=s.id) AS favorite FROM songs s JOIN files f ON s.file=f.id WHERE s.id IN ({','.join('?' for _ in requested)})", requested):
                     item = dict(row)
                     has_cover = item.pop("cover")
                     key = identity(item["id"] + str(item["size"]) + str(item["mtime"]) + "media-v1")
