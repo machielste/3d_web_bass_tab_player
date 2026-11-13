@@ -43,8 +43,6 @@ function setView(player) {
   $('library').hidden = player; $('playback').hidden = !player;
   document.body.classList.toggle('playing-view', player);
   $('player-more').open = false;
-  $('show-library').classList.toggle('active', !player);
-  $('show-player').classList.toggle('active', player);
   library.setVisible(!player);
   if (!player) { audio.pause(); history.replaceState({}, '', '/'); }
   else {
@@ -70,7 +68,6 @@ function updateState() {
   $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
   for (const id of ['play', 'seek', 'restart']) $(id).disabled = !chart || loading;
   for (const id of ['open', 'player-open']) $(id).disabled = loading;
-  $('show-player').hidden = !chart && !loading;
   lastHudTime = -Infinity;
   renderLoop.invalidate();
 }
@@ -286,8 +283,7 @@ function drawFrame(now) {
 // Wiring
 
 function listen() {
-  for (const id of ['show-library', 'player-library']) $(id).addEventListener('click', showLibrary);
-  $('show-player').addEventListener('click', () => setView(true));
+  $('player-library').addEventListener('click', showLibrary);
   for (const id of ['open', 'player-open']) $(id).addEventListener('click', () => $('file').click());
   $('file').addEventListener('change', openFile);
   $('play').addEventListener('click', togglePlay);

@@ -14,13 +14,13 @@
   <main class="player">
     <header>
       <div class="brand"><span class="brand-mark" aria-hidden="true">≋</span> TAB PLAYER <span class="prototype">LOCAL / 01</span></div>
-      <nav class="header-actions" aria-label="Views"><button id="show-library" class="text-button active" type="button">Library</button><button id="show-player" class="text-button" type="button" hidden>Player</button>
+      <div class="header-actions"><p id="scan-status" class="muted" role="status">Loading your library…</p>
+      <button id="folders" class="secondary-button" type="button">Song folders <span aria-hidden="true">↗</span></button>
       <button id="open" class="open-button" type="button"><span aria-hidden="true">＋</span> Open song</button>
-      </nav>
+      </div>
       <input id="file" type="file" accept=".song,.psarc" hidden aria-label="Select a ToneLib or Rocksmith song">
     </header>
     <section id="library" class="library" aria-label="Song library">
-      <div class="library-heading"><div><p class="eyebrow">PICK UP WHERE YOU PLAY.</p><h1>Your music, ready to play.</h1><p id="scan-status" class="muted" role="status">Loading your library…</p></div><button id="folders" class="secondary-button" type="button">Song folders <span aria-hidden="true">↗</span></button></div>
       <div class="library-tools"><label class="search-field"><span aria-hidden="true">⌕</span><input id="library-search" type="search" placeholder="Search songs, artists or albums" aria-label="Search songs"></label><label class="select-field">Sort <select id="library-sort" aria-label="Sort songs"><option value="title">Song title</option><option value="artist">Artist</option></select></label><label class="select-field"><select id="library-format" aria-label="Song format"><option value="">All formats</option><option>Rocksmith 2014</option><option>ToneLib</option></select></label><label class="favorites-toggle"><input id="library-favorites" type="checkbox"> Favorites only</label></div>
       <div class="library-content"><section class="catalog" aria-label="Songs"><div class="catalog-heading"><span id="result-count">0 songs</span><div><button id="import-favorites" class="text-button" type="button" title="Import favorites from a Rocksmith profile (*_PRFLDB) or a JSON song list">Import favorites…</button><input id="favorites-file" type="file" hidden><button id="refresh-library" class="text-button" type="button" title="Refresh results from the catalog">Refresh list ↻</button></div></div>
         <div class="catalog-columns" aria-hidden="true"><span>SONG / ARTIST</span><span>TUNING</span><span>TIME</span><span></span></div>
