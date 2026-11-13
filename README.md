@@ -186,10 +186,9 @@ preview priority/cancellation and virtual-list bounds. The benchmark measures
 local catalog API latency with the server running. Real-file
 and browser checks are documented in `VALIDATION.md`.
 
-The performance overlay is enabled by default while the intermittent stutter is
-being investigated, so **Save timing report** is always ready during playback.
-Use `?perf=0` (or `&perf=0` on a song URL) to disable it for a session; this choice
-is preserved while switching between songs and the library.
+The performance overlay is off by default. Tick **Show performance debug
+overlay** in the library to show it during playback, with **Save timing report**
+and the **Raw audio clock** comparison; the choice is saved in this browser.
 The overlay counts animation callbacks, not frames
 actually presented by the display. It shows p95/p99/maximum frame intervals,
 late frames relative to the observed refresh cadence, repeated media times,

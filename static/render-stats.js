@@ -2,30 +2,35 @@ import { FrameDiagnostics } from './frame-diagnostics.js';
 
 const REFRESH_MS = 1000;
 
-// The on-stage timing overlay used while investigating frame pacing
-// (?perf=0 disables it; ?clock=raw starts on the unsmoothed audio clock).
+// The on-stage timing overlay for investigating frame pacing, shown while
+// "Show performance debug overlay" is ticked in the library.
 export class RenderStats {
-  static fromUrl(search = location.search) {
-    const params = new URLSearchParams(search);
-    return params.get('perf') !== '0' ? new RenderStats(params.get('clock') === 'raw') : null;
-  }
-
-  constructor(rawClock = false) {
-    this.rawClock = rawClock;
+  constructor() {
+    this.rawClock = false;
     this.trace = new FrameDiagnostics();
     this.root = document.createElement('div');
     this.element = document.createElement('pre');
+    this.toggle = document.createElement('input');
     this.since = 0;
   }
 
+  // Hiding also returns to the smoothed clock, so the raw clock can never stay
+  // on without its checkbox being visible.
+  setVisible(visible) {
+    this.root.hidden = !visible;
+    if (!visible) { this.rawClock = false; this.toggle.checked = false; }
+    this.reset();
+  }
+
   // `reportContext()` describes the session for a saved report; `onClockChange()`
-  // runs after the raw/smooth clock toggle changes.
+  // runs after the raw/smooth clock toggle changes. Installing twice is harmless.
   install(stage, { reportContext, onClockChange }) {
+    if (this.root.isConnected) return;
     this.trace.observeBrowser();
     this.root.className = 'render-stats';
     this.root.setAttribute('aria-label', 'Rendering performance');
     const controls = document.createElement('div'); controls.className = 'render-stats-controls';
-    const label = document.createElement('label'), toggle = document.createElement('input');
+    const label = document.createElement('label'), toggle = this.toggle;
     toggle.type = 'checkbox'; toggle.checked = this.rawClock;
     label.append(toggle, document.createTextNode('Raw audio clock'));
     toggle.addEventListener('change', () => { this.rawClock = toggle.checked; onClockChange(); });

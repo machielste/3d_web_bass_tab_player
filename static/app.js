@@ -15,7 +15,9 @@ let highway, highwayPromise, chart = null, loading = false, request = 0, seeking
 let lastHudTime = -Infinity;
 let lastResolution = null, resolutionText = '';
 const motionClock = new PlaybackClock();
-const renderStats = RenderStats.fromUrl();
+// `renderStats` is `stats` while the debug overlay is switched on, otherwise null.
+const stats = new RenderStats();
+let renderStats = null;
 const renderLoop = new RenderLoop({
   draw: drawFrame,
   isPlaying: canAnimate,
@@ -34,12 +36,7 @@ function message(text = '', error = false) {
 
 // Views and navigation
 
-function playerUrl(id) {
-  const params = new URLSearchParams({ song: id });
-  params.set('perf', renderStats ? '1' : '0');
-  if (renderStats?.rawClock) params.set('clock', 'raw');
-  return `?${params}`;
-}
+const playerUrl = id => `?${new URLSearchParams({ song: id })}`;
 
 function setView(player) {
   resetPlaybackTiming(player ? 'player-view' : 'library-view');
@@ -49,7 +46,7 @@ function setView(player) {
   $('show-library').classList.toggle('active', !player);
   $('show-player').classList.toggle('active', player);
   library.setVisible(!player);
-  if (!player) { audio.pause(); history.replaceState({}, '', renderStats ? '/?perf=1' : '/?perf=0'); }
+  if (!player) { audio.pause(); history.replaceState({}, '', '/'); }
   else {
     if (chart) {
       history.replaceState({}, '', playerUrl(chart.id));
@@ -84,19 +81,29 @@ async function ensureHighway() {
   if (!highwayPromise) highwayPromise = import('./highway.js').then(({ Highway }) => {
     highway = new Highway($('stage'), () => renderLoop.invalidate());
     highway.setResolution($('render-resolution').value);
-    renderStats?.install($('stage'), {
-      reportContext: diagnosticsContext,
-      onClockChange: () => {
-        history.replaceState({}, '', playerUrl(chart.id));
-        resetPlaybackTiming(renderStats.rawClock ? 'raw-clock' : 'smooth-clock');
-      }
-    });
+    if (renderStats) installStats();
     highway.renderer.domElement.addEventListener('webglcontextlost', event => {
       event.preventDefault(); audio.pause(); message('The graphics connection was lost. Reload the page to continue.', true);
     });
     return highway;
   }).catch(error => { highwayPromise = null; throw error; });
   return highwayPromise;
+}
+
+function installStats() {
+  stats.install($('stage'), {
+    reportContext: diagnosticsContext,
+    onClockChange: () => resetPlaybackTiming(stats.rawClock ? 'raw-clock' : 'smooth-clock')
+  });
+}
+
+function setDebugOverlay() {
+  const enabled = $('debug-overlay').checked;
+  try { localStorage.setItem('debug-overlay', enabled ? 'on' : 'off'); } catch { /* The current session still works. */ }
+  renderStats = enabled ? stats : null;
+  if (enabled && highway) installStats();
+  stats.setVisible(enabled);
+  resetPlaybackTiming('debug-overlay');
 }
 
 function diagnosticsContext() {
@@ -289,6 +296,7 @@ function listen() {
   $('seek').addEventListener('change', () => { seeking = false; });
   $('volume').addEventListener('input', setVolume);
   $('render-resolution').addEventListener('change', setResolution);
+  $('debug-overlay').addEventListener('change', setDebugOverlay);
   $('fullscreen').hidden = !document.fullscreenEnabled;
   $('fullscreen').addEventListener('click', toggleFullscreen);
   document.addEventListener('fullscreenchange', () => {
@@ -320,7 +328,9 @@ function listen() {
 
 audio.volume = Number($('volume').value);
 try { $('render-resolution').value = resolutionMode(localStorage.getItem('render-resolution')); } catch { /* Use native if storage is unavailable. */ }
+try { $('debug-overlay').checked = localStorage.getItem('debug-overlay') === 'on'; } catch { /* Stay off if storage is unavailable. */ }
 listen();
+setDebugOverlay();
 try {
   updateState();
   await openPreloaded();

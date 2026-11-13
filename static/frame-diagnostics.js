@@ -5,7 +5,7 @@ const distribution = values => {
   return { median: percentile(values, .5), p95: percentile(values, .95), p99: percentile(values, .99), max: values.at(-1) ?? 0 };
 };
 
-// Bounded local trace, enabled by default during investigation (?perf=0 disables).
+// Bounded local trace, recorded while the performance debug overlay is shown.
 // Separate callback scheduling from
 // the media timeline: many callbacks can still draw the same musical position.
 export class FrameDiagnostics {
