@@ -63,7 +63,7 @@ test('the rendered diagonal trail reaches the authored fret and clips correctly 
     assert.ok(Math.abs(tailFar.z - (time - tailTime) * highway.timing.spacing) < 1e-5);
     assert.equal(highway.noteLabels.mesh.geometry.attributes.labelPosition.array, positions);
     const cells = highway.noteLabels.mesh.geometry.attributes.labelCell;
-    assert.deepEqual([cells.getX(0), cells.getY(0)], highway.atlas.cells.get(String(Math.round(headFret))));
+    assert.deepEqual([cells.getX(0), cells.getY(0)], highway.atlas.inkCells.get(String(Math.round(headFret))));
   }
   assert.equal(highway.maxFret, 24);
 });
@@ -75,7 +75,7 @@ test('combined technique labels fit allocated batches and ordinary open notes re
   highway.render(1);
   assert.equal(highway.maxFret, 36);
   assert.ok(highway.noteLabels.count <= highway.noteLabels.mesh.geometry.attributes.labelPosition.count);
-  assert.equal(highway.noteLabels.count, 10); // combined head, seven markers, destination; open head
+  assert.equal(highway.noteLabels.count, 9); // combined head, seven markers, destination; the open bar has no number
   const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
   highway.heads.getMatrixAt(1, matrix);
   matrix.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale);

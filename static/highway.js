@@ -14,6 +14,8 @@ const HAND_SPAN = 4;        // Frets covered by the highlighted hand position.
 const MAX_BEATS = 256;
 const HUD_HEIGHT = 32;      // CSS pixels kept clear below the 3D viewport.
 const LABEL_LIFT = .13;     // Labels sit just in front of their note.
+const NOTE_SCALE = 1.2;     // Note size at the fretboard, relative to the base sizes below.
+const FAR_GROWTH = .65;     // Extra size per road length of distance, so far notes stay readable.
 const MIN_OPACITY = .002;
 const COLORS = ['#f87989', '#f4ca6a', '#66b7f1', '#ed9b61'];
 const FIVE_COLORS = ['#b297ed', ...COLORS];
@@ -95,7 +97,7 @@ export class Highway {
     this.maxFret = Math.max(24, chart.notes.reduce((maximum, n) => Math.max(maximum, n.fret, slideTarget(n) ?? 0), 0));
     this.fretText = Array.from({ length: this.maxFret + 1 }, (_, fret) => String(fret));
     this.appearances = new Map(chart.notes.map(note => [note, noteAppearance(note)]));
-    this.atlas = new LabelAtlas([...this.fretText, ...chart.strings, ...TECHNIQUE_GLYPHS]);
+    this.atlas = new LabelAtlas([...this.fretText, ...chart.strings, ...TECHNIQUE_GLYPHS], [...this.fretText, '×']);
     // A note shows its fret, its technique markers and possibly a slide target.
     this.labelsPerNote = [...this.appearances.values()].reduce((maximum, a) => Math.max(maximum, 2 + a.markers.length), 1);
     this.buildBoard();
@@ -331,17 +333,26 @@ export class Highway {
     const color = this.colors[note.string], alpha = noteOpacity(-z, depth);
     const active = note.time <= time && note.end >= time;
     const diamond = appearance.harmonic && !open;
+    // Perspective shrinks distant notes; growing them in the world halves that.
+    const size = NOTE_SCALE * (1 + FAR_GROWTH * Math.max(0, Math.min(1.28, -z / depth)));
     // Open strings are a bar across the hand position; harmonics are diamonds.
-    const width = open ? HAND_SPAN : diamond ? .34 : .44;
-    const height = open ? .09 : diamond ? .34 : active ? .29 : .24;
+    const width = open ? HAND_SPAN : (diamond ? .36 : .44) * size;
+    const height = (open ? .09 : diamond ? .36 : active ? .32 : .26) * size;
     this.instance(this.heads, this.heads.count++, x, y, z, width, height, .12, active ? '#e9fff6' : color,
       0, diamond ? Math.PI / 4 : 0);
     if (alpha > MIN_OPACITY) {
       const sliding = target !== null && note.end > note.time && note.time <= time && appearance.label !== '×';
-      this.noteLabels.add(sliding ? this.fretText[Math.round(x)] : appearance.label, x, y, z + LABEL_LIFT, .5, .36, alpha);
+      // Billboards tilt against the note's face, so larger labels sit further forward.
+      const labelHeight = .4 * size, lift = .07 + labelHeight * .17;
+      // The bar already says "open string", so only a ghost note is labelled there.
+      if (!open) {
+        this.noteLabels.add(sliding ? this.fretText[Math.round(x)] : appearance.label, x, y, z + lift,
+          labelHeight * 4 / 3, labelHeight, alpha, true);
+      } else if (appearance.label === '×') this.noteLabels.add('×', x, y, z + lift, .5, .36, alpha);
       const markers = appearance.markers;
       for (let m = 0; m < markers.length; m++) {
-        this.noteLabels.add(markers[m], x + (m - (markers.length - 1) / 2) * .33, y + .26, z + LABEL_LIFT, .34, .21, alpha);
+        this.noteLabels.add(markers[m], x + (m - (markers.length - 1) / 2) * .33 * size, y + height / 2 + .14 * size, z + lift,
+          .34 * size, .21 * size, alpha);
       }
     }
     if (note.end - Math.max(time, note.time) <= (target === null ? .09 : 0)) return;

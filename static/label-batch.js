@@ -2,23 +2,28 @@ import * as THREE from '/vendor/three.module.js';
 
 // All glyphs are uploaded before playback. Billboard instances share one texture
 // and one draw call, rather than allocating a sprite/material for every note.
+// `texts` are light with a dark outline, for labels over the dark scene;
+// `inkTexts` are heavy dark glyphs, for labels printed on a coloured note.
 export class LabelAtlas {
-  constructor(texts, canvas = document.createElement('canvas')) {
-    const unique = [...new Set(texts)];
-    this.columns = Math.min(8, unique.length);
-    this.rows = Math.ceil(unique.length / this.columns);
+  constructor(texts, inkTexts = [], canvas = document.createElement('canvas')) {
+    const light = [...new Set(texts)], ink = [...new Set(inkTexts)], total = light.length + ink.length;
+    this.columns = Math.min(8, total);
+    this.rows = Math.ceil(total / this.columns);
     canvas.width = this.columns * 128; canvas.height = this.rows * 96;
     const context = canvas.getContext('2d');
-    context.font = '600 58px "Segoe UI", sans-serif';
     context.textAlign = 'center'; context.textBaseline = 'middle';
-    context.lineWidth = 7; context.strokeStyle = '#15212a'; context.fillStyle = '#f4f9fc';
-    this.cells = new Map();
-    unique.forEach((text, index) => {
+    context.lineWidth = 7; context.strokeStyle = '#15212a';
+    this.cells = new Map(); this.inkCells = new Map();
+    const draw = (text, index, cells, outlined) => {
       const column = index % this.columns, row = Math.floor(index / this.columns);
-      context.strokeText(text, column * 128 + 64, row * 96 + 49);
+      if (outlined) context.strokeText(text, column * 128 + 64, row * 96 + 49);
       context.fillText(text, column * 128 + 64, row * 96 + 49);
-      this.cells.set(text, [column, this.rows - row - 1]);
-    });
+      cells.set(text, [column, this.rows - row - 1]);
+    };
+    context.font = '600 58px "Segoe UI", sans-serif'; context.fillStyle = '#f4f9fc';
+    light.forEach((text, index) => draw(text, index, this.cells, true));
+    context.font = '800 66px "Segoe UI", sans-serif'; context.fillStyle = '#0a1118';
+    ink.forEach((text, index) => draw(text, light.length + index, this.inkCells, false));
     this.texture = new THREE.CanvasTexture(canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.generateMipmaps = false;
@@ -85,10 +90,10 @@ export class LabelBatch {
 
   reset() { this.count = 0; }
 
-  add(text, x, y, z, width, height, opacity = 1) {
+  add(text, x, y, z, width, height, opacity = 1, ink = false) {
     const attributes = this.mesh.geometry.attributes;
     const index = this.count++;
-    const cell = this.atlas.cells.get(text);
+    const cell = (ink ? this.atlas.inkCells : this.atlas.cells).get(text);
     attributes.labelPosition.setXYZ(index, x, y, z);
     attributes.labelSize.setXY(index, width, height);
     attributes.labelCell.setXY(index, cell[0], cell[1]);
