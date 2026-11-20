@@ -14,7 +14,7 @@ from .paths import identity
 from .rocksmith import rocksmith_metadata
 from .tonelib import tonelib_metadata
 
-INDEX_VERSION = 1
+INDEX_VERSION = 3  # 2: release years, 3: tuning pitches
 SONG_SUFFIXES = (".song", ".psarc")
 EXCLUDED = {".git", ".cache", ".data", ".tools", ".venv", "node_modules", "$recycle.bin", "system volume information"}
 RESCAN_SECONDS = 300
@@ -31,6 +31,26 @@ def read_metadata(path: Path) -> list[dict]:
 def text(value) -> str:
     """Manifests are third-party JSON: names can be null or numbers."""
     return value if isinstance(value, str) else "" if value is None else str(value)
+
+
+def release_year(value) -> int | None:
+    """A plausible four-digit year, or None. Manifests store it as a number,
+    a string, or not at all (0 in some custom songs)."""
+    try:
+        year = int(str(value).strip()[:4]) if value is not None else 0
+    except ValueError:
+        return None
+    return year if 1000 <= year <= 2999 else None
+
+
+def tuning_sort(pitches) -> str | None:
+    """Orders tunings by pitch, lowest string first: a five-string bass
+    before a four-string one, B standard before drop D before E standard.
+    Identical tunings group together."""
+    try:
+        return " ".join(f"{int(pitch):03d}" for pitch in pitches) or None
+    except (TypeError, ValueError):
+        return None
 
 
 def search_row(song_id: str) -> int:
@@ -247,12 +267,14 @@ class Scanner:
         db.execute("DELETE FROM songs WHERE file=?", (file_id,))
         for record in records:
             record = dict(record, selector=text(record["selector"]), title=text(record["title"]) or entry["name"],
-                          artist=text(record["artist"]), album=text(record["album"]))
+                          artist=text(record["artist"]), album=text(record["album"]),
+                          year=release_year(record.get("year")), pitches=record.get("pitches"))
             song_id = identity(file_id + record["selector"])
-            db.execute("INSERT INTO songs(id,file,title,artist,album,duration,tuning,format,title_sort,artist_sort,metadata) "
-                       "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
-                       (song_id, file_id, record["title"], record["artist"], record["album"], record["duration"],
+            db.execute("INSERT INTO songs(id,file,title,artist,album,year,duration,tuning,format,title_sort,artist_sort,"
+                       "tuning_sort,metadata) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                       (song_id, file_id, record["title"], record["artist"], record["album"], record["year"], record["duration"],
                         json.dumps(record["tuning"]), record["format"], record["title"].casefold(),
-                        record["artist"].casefold(), json.dumps(record)))
-            words = " ".join([record["title"], record["artist"], record["album"], "".join(record["tuning"])])
+                        record["artist"].casefold(), tuning_sort(record["pitches"] or ()), json.dumps(record)))
+            words = " ".join([record["title"], record["artist"], record["album"], str(record["year"] or ""),
+                              "".join(record["tuning"])])
             db.execute("INSERT INTO song_search(rowid,id,words) VALUES (?,?,?)", (search_row(song_id), song_id, words))

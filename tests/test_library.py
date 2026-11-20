@@ -122,7 +122,7 @@ class LibraryTests(unittest.TestCase):
                 self.assert_manifest(name)
                 entries = {}
                 for key, represent, song in [('a-alt', 0, 'A'), ('a-main', 1, 'A'), ('b-main', 1, 'B')]:
-                    entries[key] = {'Attributes': dict(ArrangementName='Bass', SongKey=song, SongName=song,
+                    entries[key] = {'Attributes': dict(ArrangementName='Bass', SongKey=song, SongName=song, SongYear=1977,
                                                        SongAsset=key, ArrangementProperties={'represent': represent})}
                 return json.dumps({'Entries': entries}).encode()
 
@@ -132,7 +132,7 @@ class LibraryTests(unittest.TestCase):
                     raise AssertionError('Metadata indexing read chart or audio data')
         with patch('tabplayer.rocksmith.Psarc', Archive):
             result = read_metadata(Path('pack.psarc'))
-        self.assertEqual([(s['title'], s['selector']) for s in result], [('A', 'a-main'), ('B', 'b-main')])
+        self.assertEqual([(s['title'], s['selector'], s['year']) for s in result], [('A', 'a-main', 1977), ('B', 'b-main', 1977)])
 
     def test_cached_play_does_not_rehash_or_reimport_and_missing_cache_is_rebuilt(self):
         self.library.add_root(str(self.folder))
@@ -353,6 +353,55 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(sorted((s['title'], s['artist'], s['album']) for s in self.library.page()['items']),
                          [('Later', 'Band', ''), ('a', '', '1979')])
         self.assertEqual(self.library.page(query='1979')['total'], 1)
+
+    def test_every_column_sorts_both_ways_with_unknown_values_last(self):
+        songs = {  # stem: (year, duration, pitches)
+            'a': (1999, 30, [28, 33, 38, 43]), 'b': ('1971', 10, [23, 28, 33, 38, 43]), 'c': (None, 20, [26, 33, 38, 43]),
+            'd': (0, 40, None), 'e': ('unknown', 50, [28, 33, 38, 43]), 'f': (1971.0, 60, [26, 31, 36, 41])}
+
+        def metadata(path):
+            year, duration, pitches = songs[path.stem]
+            return [dict(selector='', title=path.stem.upper(), artist='Band' if path.stem < 'd' else 'Act', album='',
+                         year=year, duration=duration, tuning=['E', 'A', 'D', 'G'], pitches=pitches,
+                         format='Rocksmith 2014', cover=None)]
+        self.source.unlink()
+        for stem in songs:
+            (self.folder / f'{stem}.psarc').write_bytes(b'fake')
+        self.library.add_root(str(self.folder))
+        with patch('tabplayer.scanner.read_metadata', metadata):
+            self.library.scan()
+
+        def order(sort, descending=False):
+            return ''.join(s['title'] for s in self.library.page(sort=sort, descending=descending)['items'])
+        self.assertEqual([(s['title'], s['year']) for s in self.library.page(sort='year')['items']],
+                         [('F', 1971), ('B', 1971), ('A', 1999), ('D', None), ('E', None), ('C', None)])
+        self.assertEqual(order('year', True), 'AFBDEC')
+        self.assertEqual(order('title'), 'ABCDEF')
+        self.assertEqual(order('title', True), 'FEDCBA')
+        self.assertEqual(order('nonsense'), 'ABCDEF')
+        self.assertEqual(order('artist'), 'DEFABC')
+        self.assertEqual(order('artist', True), 'ABCDEF')
+        self.assertEqual(order('duration'), 'BCADEF')
+        self.assertEqual(order('duration', True), 'FEDACB')
+        # Five-string B, then D standard, drop D, E standard; no known tuning last.
+        self.assertEqual(order('tuning'), 'BFCEAD')
+        self.assertEqual(order('tuning', True), 'EACFBD')
+        self.assertEqual(self.library.page(query='1971')['total'], 2)
+
+    def test_catalogs_without_release_years_are_migrated_and_files_read_again(self):
+        ids, metadata = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
+        self.library.close()
+        with self.library.connect() as db:
+            db.execute('DROP INDEX songs_year')
+            db.execute('ALTER TABLE songs DROP COLUMN year')
+            db.execute('UPDATE files SET version=1')
+            db.execute('PRAGMA user_version=1')
+        reopened = Library(self.base / 'catalog.sqlite3', self.base / 'media')
+        self.assertIsNone(reopened.page()['items'][0]['year'])
+        with patch('tabplayer.scanner.read_metadata', lambda path: [dict(metadata(path)[0], year=2003)]):
+            reopened.scan()
+        self.assertEqual([(s['id'], s['year']) for s in reopened.page(sort='year')['items']], [(ids['Song/Band'], 2003)])
+        reopened.close()
 
     def test_revision_only_moves_when_the_catalog_changes(self):
         ids, metadata = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})

@@ -10,6 +10,15 @@ const MAX_CACHED_PAGES = 8;
 const VISIBLE_POLL_MS = 1500, HIDDEN_POLL_MS = 10000;
 const SCAN_REFRESH_MS = 10000;
 const NAVIGATION_KEYS = ['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageDown', 'PageUp'];
+const SORT_NAMES = { title: 'song title', artist: 'artist', tuning: 'tuning', year: 'release year', duration: 'length' };
+
+// The remembered column sort, e.g. "year:desc".
+function savedSort() {
+  let saved = '';
+  try { saved = localStorage.getItem('library-sort') || ''; } catch { /* Use the default order. */ }
+  const [key, direction] = saved.split(':');
+  return key in SORT_NAMES ? { key, descending: direction === 'desc' } : { key: 'title', descending: false };
+}
 
 // The library view: a virtual list over a server-side snapshot of the search
 // results, the selected-song panel, and the status of the folder scan.
@@ -19,6 +28,7 @@ export class SongLibrary {
     this.pages = new Map(); this.pending = new Map();
     this.generation = 0; this.total = 0; this.snapshot = '';
     this.selected = null; this.selectedIndex = -1; this.visible = true;
+    this.sort = savedSort();
     this.preview = new SongPreview({
       audio: $('preview-audio'), isVisible: () => this.visible, status: text => this.previewMessage(text)
     });
@@ -40,7 +50,11 @@ export class SongLibrary {
       clearTimeout(this.searchTimer);
       this.searchTimer = setTimeout(() => this.refresh(), SEARCH_DELAY_MS);
     });
-    for (const id of ['library-sort', 'library-format', 'library-favorites']) $(id).addEventListener('change', () => this.refresh());
+    for (const id of ['library-format', 'library-favorites']) $(id).addEventListener('change', () => this.refresh());
+    for (const button of $('catalog-columns').querySelectorAll('.sort-button')) {
+      button.addEventListener('click', () => this.sortBy(button.dataset.sort));
+    }
+    this.showSort();
     $('import-favorites').addEventListener('click', () => $('favorites-file').click());
     $('favorites-file').addEventListener('change', () => this.importFavorites());
     $('refresh-library').addEventListener('click', () => this.refresh(true));
@@ -56,6 +70,25 @@ export class SongLibrary {
       if (this.selected) this.preview.play(this.selected, this.preview.selection, true);
     });
     $('play-selected').addEventListener('click', () => this.playSelected());
+  }
+
+  // A column header click: a new column sorts ascending, the same one reverses.
+  sortBy(key) {
+    this.sort = { key, descending: this.sort.key === key && !this.sort.descending };
+    try { localStorage.setItem('library-sort', `${key}:${this.sort.descending ? 'desc' : 'asc'}`); } catch { /* The current session still works. */ }
+    this.showSort();
+    this.refresh();
+  }
+
+  showSort() {
+    for (const button of $('catalog-columns').querySelectorAll('.sort-button')) {
+      const active = button.dataset.sort === this.sort.key;
+      button.classList.toggle('active', active);
+      button.classList.toggle('descending', active && this.sort.descending);
+      button.setAttribute('aria-pressed', String(active));
+      const name = SORT_NAMES[button.dataset.sort];
+      button.title = active ? `Sorted by ${name}, ${this.sort.descending ? 'descending' : 'ascending'}. Click to reverse.` : `Sort by ${name}`;
+    }
   }
 
   notice(text = '', error = false) {
@@ -97,6 +130,7 @@ export class SongLibrary {
     $('selected-title').textContent = song.title;
     $('selected-artist').textContent = song.artist || 'Unknown artist';
     $('selected-album').textContent = song.album || '—';
+    $('selected-year').textContent = song.year || '—';
     $('selected-duration').textContent = formatTime(song.duration);
     $('selected-format').textContent = song.format || '—';
     $('selected-tuning').replaceChildren(...song.tuning.map(name => node('span', 'tuning-note', name)));
@@ -171,7 +205,7 @@ export class SongLibrary {
     if (!preserve) this.notice('Loading library…');
     try {
       const params = new URLSearchParams({
-        q: $('library-search').value, sort: $('library-sort').value, format: $('library-format').value,
+        q: $('library-search').value, sort: this.sort.key, dir: this.sort.descending ? 'desc' : 'asc', format: $('library-format').value,
         favorites: $('library-favorites').checked ? '1' : '', anchor, selected: this.selected?.id || ''
       });
       const result = await api(`songs?${params}`);

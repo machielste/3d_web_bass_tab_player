@@ -39,8 +39,8 @@ SCHEMA = """
     file TEXT REFERENCES files(id), seen TEXT, present INTEGER DEFAULT 1, PRIMARY KEY(root,file));
   CREATE INDEX IF NOT EXISTS root_files_file ON root_files(file);
   CREATE TABLE IF NOT EXISTS songs (id TEXT PRIMARY KEY, file TEXT REFERENCES files(id),
-    title TEXT, artist TEXT, album TEXT, duration REAL, tuning TEXT, format TEXT,
-    title_sort TEXT, artist_sort TEXT, metadata TEXT, prepared TEXT);
+    title TEXT, artist TEXT, album TEXT, year INTEGER, duration REAL, tuning TEXT, format TEXT,
+    title_sort TEXT, artist_sort TEXT, tuning_sort TEXT, metadata TEXT, prepared TEXT);
   CREATE TABLE IF NOT EXISTS favorites (song TEXT PRIMARY KEY);
   CREATE INDEX IF NOT EXISTS songs_title ON songs(title_sort,id);
   CREATE INDEX IF NOT EXISTS songs_artist ON songs(artist_sort,title_sort,id);
@@ -55,10 +55,15 @@ DETACH_FAVORITES = """
   DROP TABLE favorites;
   ALTER TABLE favorites_kept RENAME TO favorites;
 """
-ROW_COLUMNS = f"""s.id,s.title,s.artist,s.album,s.duration,s.tuning,s.format,
+ROW_COLUMNS = f"""s.id,s.title,s.artist,s.album,s.year,s.duration,s.tuning,s.format,
   json_extract(s.metadata,'$.cover') AS cover,f.path,f.size,f.mtime,
   EXISTS(SELECT 1 FROM root_files WHERE file=s.file AND present=1) AS available,
   EXISTS(SELECT 1 FROM favorites WHERE song=s.id) AS favorite"""
+# Library columns that can be sorted. Ties are always broken by artist and
+# title, and songs without a known year or tuning come last either way.
+SORTS = {"title": "s.title_sort", "artist": "s.artist_sort", "tuning": "s.tuning_sort",
+         "duration": "s.duration", "year": "s.year"}
+MAY_BE_UNKNOWN = ("tuning", "year")
 UNAVAILABLE = dict(title="Unavailable song", artist="", tuning=[], duration=0, available=False)
 
 
@@ -86,6 +91,17 @@ class Library:
                 db.executemany("INSERT INTO song_search(rowid,id,words) VALUES (?,?,?)",
                                [(row, *values) for row, values in rows.items()])
                 db.execute("PRAGMA user_version=1")
+            if db.execute("PRAGMA user_version").fetchone()[0] < 2:
+                # Release years. Files are read again (INDEX_VERSION 2) to fill them in.
+                if "year" not in {c["name"] for c in db.execute("PRAGMA table_info(songs)")}:
+                    db.execute("ALTER TABLE songs ADD COLUMN year INTEGER")
+                db.execute("CREATE INDEX IF NOT EXISTS songs_year ON songs(year,artist_sort,title_sort,id)")
+                db.execute("PRAGMA user_version=2")
+            if db.execute("PRAGMA user_version").fetchone()[0] < 3:
+                # Tuning order. Files are read again (INDEX_VERSION 3) to fill it in.
+                if "tuning_sort" not in {c["name"] for c in db.execute("PRAGMA table_info(songs)")}:
+                    db.execute("ALTER TABLE songs ADD COLUMN tuning_sort TEXT")
+                db.execute("PRAGMA user_version=3")
         self.scanner = Scanner(self)
         self.interactive = self.scanner.interactive
 
@@ -181,7 +197,7 @@ class Library:
 
     # Browsing
 
-    def page(self, *, query="", sort="title", format="", favorites=False, snapshot="", offset=0,
+    def page(self, *, query="", sort="title", descending=False, format="", favorites=False, snapshot="", offset=0,
              limit=PAGE_LIMIT, anchor="", selected="") -> dict:
         """One page of a result list. The first request of a view takes a
         snapshot of the matching ids, so later pages stay in a stable order
@@ -196,7 +212,7 @@ class Library:
         if ids is None:
             if snapshot:
                 raise ImportFailure("This library view expired. Refresh the list.")
-            ids, revision = self._search(query, sort, format, favorites)
+            ids, revision = self._search(query, sort, descending, format, favorites)
             snapshot = uuid.uuid4().hex
             with self.snapshot_lock:
                 self.snapshots[snapshot] = ids
@@ -210,8 +226,17 @@ class Library:
                     selected_item=rows.get(selected),
                     items=[rows.get(i, dict(UNAVAILABLE, id=i)) for i in wanted])
 
-    def _search(self, query: str, sort: str, format: str, favorites: bool) -> tuple[list[str], int]:
-        order = "s.artist_sort,s.title_sort,s.id" if sort == "artist" else "s.title_sort,s.id"
+    @staticmethod
+    def order(sort: str, descending: bool) -> str:
+        sort = sort if sort in SORTS else "title"
+        column = SORTS[sort]
+        keys = [f"{column} IS NULL"] if sort in MAY_BE_UNKNOWN else []
+        keys.append(column + (" DESC" if descending else ""))
+        keys += [key for key in ("s.artist_sort", "s.title_sort", "s.id") if key != column]
+        return ",".join(keys)
+
+    def _search(self, query: str, sort: str, descending: bool, format: str, favorites: bool) -> tuple[list[str], int]:
+        order = self.order(sort, descending)
         where, args = [LISTED], []
         if favorites:
             where.append("EXISTS(SELECT 1 FROM favorites WHERE song=s.id)")

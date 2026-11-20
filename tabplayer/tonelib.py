@@ -83,7 +83,7 @@ def tonelib_metadata(path: Path) -> list[dict]:
             raise ImportFailure("No embedded backing audio.")
         return [dict(selector="", title=root.findtext("info/name") or path.stem,
                      artist=root.findtext("info/artist") or "", album=root.findtext("info/album") or "",
-                     duration=duration, tuning=string_names(tuning), format="ToneLib", cover=None, audio_entry=entry)]
+                     duration=duration, tuning=string_names(tuning), pitches=tuning, format="ToneLib", cover=None, audio_entry=entry)]
 
 
 def read_tonelib(path: Path, destination: Path) -> dict:

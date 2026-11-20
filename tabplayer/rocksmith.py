@@ -60,9 +60,11 @@ def rocksmith_metadata(path: Path) -> list[dict]:
         key = attrs.get("SongKey") or attrs.get("SongName") or attrs.get("SongAsset")
         if key in songs:
             continue
+        pitches = bass_tuning(attrs)
         songs[key] = dict(selector=attrs.get("SongAsset", ""), title=attrs.get("SongName") or path.stem,
                           artist=attrs.get("ArtistName", ""), album=attrs.get("AlbumName", ""),
-                          duration=float(attrs.get("SongLength", 0)), tuning=string_names(bass_tuning(attrs)),
+                          year=attrs.get("SongYear"), duration=float(attrs.get("SongLength", 0)),
+                          tuning=string_names(pitches), pitches=pitches,
                           format="Rocksmith 2014", cover=cover_entry(archive, attrs),
                           song_key=attrs.get("SongKey", ""),
                           attrs={k: attrs[k] for k in ("SongBank", "PreviewBankPath") if k in attrs})

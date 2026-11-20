@@ -260,7 +260,7 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"items": library.errors()})
             if path == "/api/library/songs":
                 return self.json(library.page(
-                    query=value("q"), sort=value("sort"), format=value("format"), favorites=value("favorites") == "1",
+                    query=value("q"), sort=value("sort"), descending=value("dir") == "desc", format=value("format"), favorites=value("favorites") == "1",
                     snapshot=value("snapshot"), offset=int(value("offset", "0")), anchor=value("anchor"),
                     selected=value("selected")))
             if path.startswith("/api/library/jobs/"):

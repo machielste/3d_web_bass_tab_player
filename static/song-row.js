@@ -33,6 +33,7 @@ export function createRow(song, index, handlers) {
   favorite.type = 'button';
   favorite.addEventListener('click', event => { event.stopPropagation(); handlers.onFavorite(); });
   row.append(cover(song, 'row-cover'), info, node('span', 'row-tuning', song.tuning.join(' ')),
+    node('span', 'row-year', song.year ? String(song.year) : '—'),
     node('span', 'row-duration', formatTime(song.duration)), favorite);
   row.classList.toggle('unavailable', !song.available);
   row.addEventListener('click', handlers.onSelect);
