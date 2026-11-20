@@ -28,6 +28,7 @@ RS_TECHNIQUES = (
     (0x80, "slap"), (0x0100, "pop"),
     (0x020000 | 0x08, "ghost"),  # single-note mute / chord fret-hand mute
     (0x20, "harmonic"), (0x8000, "pinch_harmonic"), (0x40, "palm_mute"),
+    (0x1000, "bend"),  # bend points are skipped; the highway marks the note only
 )
 
 
@@ -189,7 +190,7 @@ def read_note(reader: Binary, chords: list, chord_notes: list, string_count: int
     reader.skip(7)  # fingering, tap, pick, slap/pluck values and vibrato
     sustain = reader.take("f")
     reader.skip(4)
-    reader.section(12)  # bend points; displayed as an ordinary sustain
+    reader.section(12)  # bend points; the mask's bend flag is enough to mark the note
     details = None
     if mask & RS_CHORD:
         if chord >= len(chords):

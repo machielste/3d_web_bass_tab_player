@@ -50,11 +50,11 @@ class RocksmithTechniqueTests(unittest.TestCase):
     def test_single_notes_and_combined_techniques(self):
         flags = [(0x80, ['slap']), (0x100, ['pop']), (0x20000, ['ghost']),
                  (0x20, ['harmonic']), (0x8000, ['pinch_harmonic']), (0x40, ['palm_mute']),
-                 (0x80 | 0x20000 | 0x40, ['slap', 'ghost', 'palm_mute'])]
+                 (0x1000, ['bend']), (0x80 | 0x20000 | 0x40, ['slap', 'ghost', 'palm_mute'])]
         notes, beats = parse_sng(make_sng([sng_note(mask=0x800000 | flag, time=i)
                                           for i, (flag, _) in enumerate(flags)]))
         self.assertEqual([n['techniques'] for n in notes], [names for _, names in flags])
-        self.assertEqual(notes[-1]['end'], 7)
+        self.assertEqual(notes[-1]['end'], 8)
         self.assertEqual(beats, [{'time': 0, 'bar': True}])
 
     def test_plain_and_ignored_notes_are_not_ghosts_and_bend_data_stays_aligned(self):

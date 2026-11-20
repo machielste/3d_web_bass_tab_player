@@ -4,8 +4,10 @@ import * as THREE from '/vendor/three.module.js';
 // and one draw call, rather than allocating a sprite/material for every note.
 // `texts` are light with a dark outline, for labels over the dark scene;
 // `inkTexts` are heavy dark glyphs, for labels printed on a coloured note.
+// An ink text named in `icons` is painted by its drawer instead of as text.
+// `inkWidths` holds each ink text's width, as a fraction of the label height.
 export class LabelAtlas {
-  constructor(texts, inkTexts = [], canvas = document.createElement('canvas')) {
+  constructor(texts, inkTexts = [], canvas = document.createElement('canvas'), icons = {}) {
     const light = [...new Set(texts)], ink = [...new Set(inkTexts)], total = light.length + ink.length;
     this.columns = Math.min(8, total);
     this.rows = Math.ceil(total / this.columns);
@@ -13,17 +15,26 @@ export class LabelAtlas {
     const context = canvas.getContext('2d');
     context.textAlign = 'center'; context.textBaseline = 'middle';
     context.lineWidth = 7; context.strokeStyle = '#15212a';
-    this.cells = new Map(); this.inkCells = new Map();
+    this.cells = new Map(); this.inkCells = new Map(); this.inkWidths = new Map();
     const draw = (text, index, cells, outlined) => {
       const column = index % this.columns, row = Math.floor(index / this.columns);
-      if (outlined) context.strokeText(text, column * 128 + 64, row * 96 + 49);
-      context.fillText(text, column * 128 + 64, row * 96 + 49);
+      const x = column * 128 + 64, y = row * 96 + 49;
+      if (Object.hasOwn(icons, text)) icons[text](context, x, y);
+      else {
+        if (outlined) context.strokeText(text, x, y);
+        context.fillText(text, x, y);
+      }
       cells.set(text, [column, this.rows - row - 1]);
     };
     context.font = '600 58px "Segoe UI", sans-serif'; context.fillStyle = '#f4f9fc';
     light.forEach((text, index) => draw(text, index, this.cells, true));
-    context.font = '800 66px "Segoe UI", sans-serif'; context.fillStyle = '#0a1118';
-    ink.forEach((text, index) => draw(text, light.length + index, this.inkCells, false));
+    // Ink digits sit slightly closer together, so two-digit notes stay narrow.
+    context.font = '800 66px "Segoe UI", sans-serif'; context.fillStyle = '#0a1118'; context.letterSpacing = '-3px';
+    ink.forEach((text, index) => {
+      draw(text, light.length + index, this.inkCells, false);
+      // Without text metrics (tests), assume a typical heavy digit width.
+      if (!Object.hasOwn(icons, text)) this.inkWidths.set(text, (context.measureText?.(text)?.width ?? 38 * text.length) / 96);
+    });
     this.texture = new THREE.CanvasTexture(canvas);
     this.texture.colorSpace = THREE.SRGBColorSpace;
     this.texture.generateMipmaps = false;

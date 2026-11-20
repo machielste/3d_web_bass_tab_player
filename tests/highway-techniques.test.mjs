@@ -25,7 +25,9 @@ const { Highway } = await import(await browserModule('highway.js'));
 const { RenderQuality } = await import(await browserModule('render-loop.js'));
 
 function highwayFor(notes) {
-  globalThis.document = { createElement: () => ({ getContext: () => ({ strokeText() {}, fillText() {} }) }) };
+  // A canvas context that accepts every drawing call.
+  const context = new Proxy({}, { get: (target, name) => target[name] ?? (() => {}) });
+  globalThis.document = { createElement: () => ({ getContext: () => context }) };
   const highway = Object.create(Highway.prototype);
   Object.assign(highway, {
     container: { clientWidth: 1280, clientHeight: 720 }, invalidate() {},
@@ -68,20 +70,123 @@ test('the rendered diagonal trail reaches the authored fret and clips correctly 
   assert.equal(highway.maxFret, 24);
 });
 
-test('combined technique labels fit allocated batches and ordinary open notes retain their bars', () => {
+// What the note label batch drew this frame: each label's glyph, style and position.
+function drawnLabels(highway) {
+  const { labelCell, labelPosition } = highway.noteLabels.mesh.geometry.attributes;
+  const glyphs = new Map();
+  for (const [ink, cells] of [[false, highway.atlas.cells], [true, highway.atlas.inkCells]]) {
+    for (const [text, [column, row]] of cells) glyphs.set(`${column},${row}`, { text, ink });
+  }
+  return Array.from({ length: highway.noteLabels.count }, (_, i) => ({
+    ...glyphs.get(`${labelCell.getX(i)},${labelCell.getY(i)}`), x: labelPosition.getX(i), z: labelPosition.getZ(i)
+  }));
+}
+
+function headScales(highway) {
+  const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
+  return Array.from({ length: highway.heads.count }, (_, i) => {
+    highway.heads.getMatrixAt(i, matrix);
+    matrix.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale);
+    return scale.clone();
+  });
+}
+
+test('combined techniques print in ink on the note and fit the allocated batches', () => {
   const notes = [{ time: 1, end: 2, fret: 0, string: 0 },
-    { time: 1, end: 2, fret: 5, string: 1, techniques: ['slap', 'pop', 'ghost', 'harmonic', 'pinch_harmonic', 'palm_mute'], slide_to: 36, slide_unpitched_to: 3 }];
+    { time: 1, end: 2, fret: 5, string: 1, techniques: ['slap', 'pop', 'ghost', 'harmonic', 'pinch_harmonic', 'palm_mute', 'bend'], slide_to: 36, slide_unpitched_to: 3 }];
   const highway = highwayFor(notes);
   highway.render(1);
   assert.equal(highway.maxFret, 36);
   assert.ok(highway.noteLabels.count <= highway.noteLabels.mesh.geometry.attributes.labelPosition.count);
-  assert.equal(highway.noteLabels.count, 9); // combined head, seven markers, destination; the open bar has no number
-  const matrix = new THREE.Matrix4(), scale = new THREE.Vector3();
-  highway.heads.getMatrixAt(1, matrix);
-  matrix.decompose(new THREE.Vector3(), new THREE.Quaternion(), scale);
-  assert.equal(scale.x, 4);
+  assert.ok(highway.heads.count <= highway.heads.instanceMatrix.count);
+  // The slapped ghost head keeps its number, then five icons (the slap on a
+  // chip in the playing colour) and the destination; the open bar has no number.
+  assert.deepEqual(drawnLabels(highway).map(label => label.text),
+    ['5', 'slap@#e9fff6', 'pop', 'palm_mute', 'bend', 'pinch_harmonic', '36']);
+  assert.ok(drawnLabels(highway).every(label => label.ink));
+  // Icons run rightwards from the head; none sits above it as before.
+  const xs = drawnLabels(highway).slice(1, 6).map(label => label.x);
+  assert.ok(xs.every((x, i) => x > 5 && (i === 0 || x > xs[i - 1])));
+  // Bar, head, icon tab and the slide's end tab.
+  assert.deepEqual(headScales(highway).map(scale => scale.x > 3.9).sort(), [false, false, false, true]);
   highway.setSong({ notes: [], strings: ['E', 'A', 'D', 'G'], beats: [] });
   highway.render(0);
   assert.equal(highway.heads.count, 0);
   assert.equal(highway.noteLabels.count, 0);
+});
+
+test('a pitched slide into a note does not print the destination twice', () => {
+  const slide = { time: 1, end: 2, fret: 5, string: 1, techniques: ['slap'], slide_to: 7 };
+  const landing = { time: 2, end: 2.5, fret: 7, string: 1 };
+  const highway = highwayFor([slide, landing]);
+  for (const time of [0, 1.5, 1.99]) {
+    highway.render(time);
+    const labels = drawnLabels(highway);
+    assert.ok(labels.every(label => label.ink), 'no light labels on notes');
+    // At the very end the sliding head meets the landing note exactly.
+    const sevens = labels.filter(label => label.text === '7');
+    assert.equal(sevens.length, time < 1.9 ? 1 : 2);
+    // A number sits a little left of its fret when a mark follows it.
+    assert.ok(sevens.every(label => Math.abs(label.x - 7) < .3));
+    assert.ok(!labels.some(label => ['SL', 'US', 'S'].includes(label.text)));
+  }
+  // Without the landing note, the trail ends on a small tab with the destination.
+  const alone = highwayFor([slide]);
+  alone.render(0);
+  const end = drawnLabels(alone).find(label => label.text === '7');
+  assert.ok(Math.abs(end.x - 7) < 1e-6);
+  assert.equal(headScales(alone).length, 2);  // The head with its slap mark, and the end tab.
+  // The head covers the tab as it arrives, rather than doubling the number.
+  alone.render(1.99);
+  assert.equal(drawnLabels(alone).filter(label => label.text === '7').length, 1);
+  assert.equal(headScales(alone).length, 1);
+});
+
+test('slides to and from open strings never print a 0', () => {
+  for (const note of [{ time: 1, end: 2, fret: 7, string: 0, slide_to: 0 },
+    { time: 1, end: 2, fret: 0, string: 0, slide_to: 5 }, { time: 1, end: 2, fret: 6, string: 0, slide_unpitched_to: 0 }]) {
+    const highway = highwayFor([note]);
+    for (const time of [0, 1, 1.05, 1.5, 1.95, 2]) {
+      highway.render(time);
+      assert.ok(!drawnLabels(highway).some(label => label.text === '0'), `${JSON.stringify(note)} at ${time}`);
+    }
+  }
+});
+
+test('marks on an open string sit on a tile at the centre of its bar', () => {
+  const highway = highwayFor([{ time: 1, end: 1, fret: 0, string: 0, techniques: ['ghost', 'palm_mute'] },
+    { time: 1, end: 1, fret: 0, string: 1 }]);
+  highway.render(1);
+  const labels = drawnLabels(highway), centre = highway.handTrack.startAt(1) + 2;
+  assert.deepEqual(labels.map(label => [label.text, label.ink]), [['×', true], ['palm_mute', true]]);
+  assert.ok(labels[0].x < centre && labels[1].x > centre);
+  // Two bars and one tile; the plain open string gets nothing else.
+  assert.deepEqual(headScales(highway).map(scale => scale.x > 3.9).sort(), [false, true, true]);
+  // A slapped ghost open string is a single chip at the centre, with no ×.
+  const slapped = highwayFor([{ time: 1, end: 2, fret: 0, string: 0, techniques: ['ghost', 'slap'] }]);
+  slapped.render(0);
+  const [chip] = drawnLabels(slapped);
+  assert.equal(drawnLabels(slapped).length, 1);
+  assert.equal(chip.text, 'slap@#f87989');
+  assert.ok(Math.abs(chip.x - (slapped.handTrack.startAt(1) + 2)) < 1e-6);
+});
+
+test('a note is only as wide as its number and marks, centred on its fret', () => {
+  const notes = [[5, []], [15, []], [5, ['slap']], [5, ['slap', 'ghost']], [15, ['pop', 'ghost']], [7, ['ghost']]]
+    .map(([fret, techniques], string) => ({ time: 1, end: 1, fret, string: string % 4, techniques }));
+  const widths = notes.map(note => {
+    const highway = highwayFor([note]);
+    highway.render(1);
+    const [head] = headScales(highway), labels = drawnLabels(highway);
+    assert.equal(headScales(highway).length, 1, 'one block, no separate tab');
+    // The number comes first, any mark after it, around the fret.
+    assert.equal(labels[0].text, note.techniques.includes('ghost') && note.techniques.length === 1 ? '×' : String(note.fret));
+    if (labels.length > 1) assert.ok(labels[0].x < note.fret && labels[1].x > note.fret);
+    return head.x / highway.noteSize(0);
+  });
+  const [five, fifteen, slap, slapGhost, popGhost, ghost] = widths;
+  assert.ok(five < fifteen && fifteen < .44, 'plain notes are narrower than before');
+  assert.ok(slap > five && Math.abs(slap - slapGhost) < 1e-9, 'the chip takes the place of the mark');
+  assert.ok(popGhost > slapGhost && slapGhost < .44 + .23, 'narrower than a note with a tab');
+  assert.ok(ghost < .44);
 });
