@@ -43,6 +43,20 @@ test('batched labels retain glyph, world position, size and fade across reuse', 
   assert.equal(textureDisposed, true);
 });
 
+test('named ink icons are painted by their drawer in their own cell, not as text', () => {
+  const texts = [], painted = [];
+  const context = { strokeText: () => {}, fillText: text => texts.push(text) };
+  const atlas = new LabelAtlas(['5'], ['5', 'slap'], { getContext: () => context },
+    { slap: (c, x, y) => painted.push([c, x, y]) });
+  assert.deepEqual(texts, ['5', '5']);
+  assert.deepEqual(painted, [[context, 2 * 128 + 64, 49]]);
+  assert.deepEqual(atlas.inkCells.get('slap'), [2, 0]);
+  // Text widths, for sizing notes; this context has no metrics, so they are estimated.
+  assert.equal(atlas.inkWidths.get('5'), 38 / 96);
+  assert.ok(!atlas.inkWidths.has('slap'));
+  atlas.dispose();
+});
+
 test('GPU upload ranges cover only active instances and reuse their range record', () => {
   const atlas = new LabelAtlas(['0'], [], { getContext: () => ({ strokeText() {}, fillText() {} }) });
   const batch = new LabelBatch(atlas, 128);

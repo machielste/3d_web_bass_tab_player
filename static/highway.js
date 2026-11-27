@@ -7,19 +7,31 @@ import { LabelAtlas, LabelBatch, uploadAttribute } from './label-batch.js';
 import { RenderQuality } from './render-loop.js';
 import { DisplayWatcher, renderResolution, resolutionMode } from './render-resolution.js';
 import { ScreenLines } from './screen-lines.js';
-import { fretAt, noteAppearance, slideTarget } from './note-techniques.js';
+import {
+  CHIP_TECHNIQUES, TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, fretLabel, noteAppearances, slideTarget
+} from './note-techniques.js';
 
 const ROAD_SEGMENTS = 96;
 const HAND_SPAN = 4;        // Frets covered by the highlighted hand position.
 const MAX_BEATS = 256;
 const HUD_HEIGHT = 32;      // CSS pixels kept clear below the 3D viewport.
-const LABEL_LIFT = .13;     // Labels sit just in front of their note.
 const NOTE_SCALE = 1.2;     // Note size at the fretboard, relative to the base sizes below.
 const FAR_GROWTH = .65;     // Extra size per road length of distance, so far notes stay readable.
 const MIN_OPACITY = .002;
 const COLORS = ['#f87989', '#f4ca6a', '#66b7f1', '#ed9b61'];
 const FIVE_COLORS = ['#b297ed', ...COLORS];
-const TECHNIQUE_GLYPHS = ['×', 'S', 'P', 'H', 'PH', 'PM', 'SL', 'US', '↗', '↘'];
+const ACTIVE_COLOR = '#e9fff6';
+const GHOST_WIDTH = .22;    // Room for the × of a muted open string, relative to note size.
+// A note is as wide as what it prints, relative to note size: side padding,
+// the fret number, a gap, its icons and a thin rim of colour after the last.
+// A note without marks has a standard width, a rectangle like a Rocksmith gem.
+const NOTE_PADDING = .05, MARK_GAP = .035, NOTE_RIM = .025, PLAIN_NOTE_WIDTH = .44;
+const CHIP_WIDTH = .23;     // A ghost note's dark slap or pop chip.
+const SLIDE_END_CLEARANCE = 1.2;  // World depth below which a slide's end tab would cover its head.
+// Per visible note: the head, a technique tab beside it and a slide end tab.
+const HEAD_PARTS = 3;
+const ICON_DRAWERS = Object.fromEntries(Object.keys(TECHNIQUE_ICONS)
+  .map(name => [name, (context, x, y) => drawIcon(context, name, x, y)]));
 
 // A basic material whose instances fade out with distance beyond the road.
 function fadingMaterial(timing, options = {}) {
@@ -96,10 +108,18 @@ export class Highway {
     this.colors = chart.strings.length === 5 ? FIVE_COLORS : COLORS;
     this.maxFret = Math.max(24, chart.notes.reduce((maximum, n) => Math.max(maximum, n.fret, slideTarget(n) ?? 0), 0));
     this.fretText = Array.from({ length: this.maxFret + 1 }, (_, fret) => String(fret));
-    this.appearances = new Map(chart.notes.map(note => [note, noteAppearance(note)]));
-    this.atlas = new LabelAtlas([...this.fretText, ...chart.strings, ...TECHNIQUE_GLYPHS], [...this.fretText, '×']);
-    // A note shows its fret, its technique markers and possibly a slide target.
-    this.labelsPerNote = [...this.appearances.values()].reduce((maximum, a) => Math.max(maximum, 2 + a.markers.length), 1);
+    this.appearances = noteAppearances(chart.notes);
+    // Chips are printed in each string's colour and in the colour of a note being played.
+    const drawers = { ...ICON_DRAWERS };
+    for (const name of CHIP_TECHNIQUES) {
+      for (const color of [...this.colors, ACTIVE_COLOR]) {
+        drawers[chipGlyph(name, color)] = (context, x, y) => drawChip(context, name, x, y, color);
+      }
+    }
+    this.atlas = new LabelAtlas([...this.fretText, ...chart.strings],
+      [...this.fretText, '×', ...Object.keys(drawers)], undefined, drawers);
+    // A note shows its fret, its technique icons and possibly a slide end.
+    this.labelsPerNote = [...this.appearances.values()].reduce((maximum, a) => Math.max(maximum, 2 + a.icons.length), 1);
     this.buildBoard();
     this.buildRoad();
     // Allocate the peak visible window once, so dense passages never grow GPU
@@ -182,7 +202,7 @@ export class Highway {
     }
     this.noteLabels?.dispose();
     this.capacity = capacity;
-    this.heads = new THREE.InstancedMesh(this.box, fadingMaterial(this.timing), capacity);
+    this.heads = new THREE.InstancedMesh(this.box, fadingMaterial(this.timing), capacity * HEAD_PARTS);
     this.tails = new THREE.InstancedMesh(this.box, fadingMaterial(this.timing, { opacity: .42, depthWrite: false }), capacity);
     this.beatMesh = new THREE.InstancedMesh(this.box,
       new THREE.MeshBasicMaterial({ transparent: true, opacity: .4, depthWrite: false }), MAX_BEATS);
@@ -333,26 +353,53 @@ export class Highway {
     const color = this.colors[note.string], alpha = noteOpacity(-z, depth);
     const active = note.time <= time && note.end >= time;
     const diamond = appearance.harmonic && !open;
-    // Perspective shrinks distant notes; growing them in the world halves that.
-    const size = NOTE_SCALE * (1 + FAR_GROWTH * Math.max(0, Math.min(1.28, -z / depth)));
-    // Open strings are a bar across the hand position; harmonics are diamonds.
-    const width = open ? HAND_SPAN : (diamond ? .36 : .44) * size;
+    const size = this.noteSize(z), headColor = active ? ACTIVE_COLOR : color;
+    const labelHeight = .4 * size, icons = appearance.icons, chip = appearance.chip;
+    let label = open ? null : appearance.label;
+    // A pitched slide's head counts the frets it passes; open strings show none.
+    if (note.slide_to != null && note.end > note.time && note.time <= time && label !== '×') {
+      const fret = Math.round(x);
+      label = fret === 0 ? null : this.fretText[fret];
+    }
+    let iconsWidth = 0;
+    for (let i = 0; i < icons.length; i++) iconsWidth += (icons[i] === chip ? CHIP_WIDTH : TECHNIQUE_ICONS[icons[i]].width) * size;
+    // Marks are printed on the note. A fretted note is one block, sized to its
+    // number and icons and centred on its fret. A harmonic's diamond keeps its
+    // number and carries icons on a tab to its right. An open bar has no
+    // number, so a muted open string's × and its icons share a tile at its centre.
+    const numberWidth = label ? this.atlas.inkWidths.get(label) * labelHeight : 0;
+    let width = HAND_SPAN, numberX = x, start = 0;
+    if (diamond) width = .36 * size;
+    else if (!open && icons.length) {
+      width = (NOTE_PADDING + MARK_GAP + NOTE_RIM) * size + numberWidth + iconsWidth;
+      numberX = x - width / 2 + NOTE_PADDING * size + numberWidth / 2;
+      start = numberX + numberWidth / 2 + MARK_GAP * size;
+    } else if (!open) width = Math.max(PLAIN_NOTE_WIDTH * size, 2 * NOTE_PADDING * size + numberWidth);
     const height = (open ? .09 : diamond ? .36 : active ? .32 : .26) * size;
-    this.instance(this.heads, this.heads.count++, x, y, z, width, height, .12, active ? '#e9fff6' : color,
-      0, diamond ? Math.PI / 4 : 0);
+    this.instance(this.heads, this.heads.count++, x, y, z, width, height, .12, headColor, 0, diamond ? Math.PI / 4 : 0);
+    const openGhost = open && appearance.label === '×', tile = (active ? .32 : .26) * size;
+    if (open && (openGhost || icons.length)) {
+      const content = (openGhost ? GHOST_WIDTH * size : 0) + iconsWidth;
+      this.instance(this.heads, this.heads.count++, x, y, z, content + .1 * size, tile, .12, headColor);
+      start = x - content / 2;
+    } else if (diamond && icons.length) {
+      start = x + .2 * size;
+      const from = x + .1 * size, to = start + iconsWidth + NOTE_RIM * size;
+      this.instance(this.heads, this.heads.count++, (from + to) / 2, y, z, to - from, tile, .12, headColor);
+    }
     if (alpha > MIN_OPACITY) {
-      const sliding = target !== null && note.end > note.time && note.time <= time && appearance.label !== '×';
       // Billboards tilt against the note's face, so larger labels sit further forward.
-      const labelHeight = .4 * size, lift = .07 + labelHeight * .17;
-      // The bar already says "open string", so only a ghost note is labelled there.
-      if (!open) {
-        this.noteLabels.add(sliding ? this.fretText[Math.round(x)] : appearance.label, x, y, z + lift,
-          labelHeight * 4 / 3, labelHeight, alpha, true);
-      } else if (appearance.label === '×') this.noteLabels.add('×', x, y, z + lift, .5, .36, alpha);
-      const markers = appearance.markers;
-      for (let m = 0; m < markers.length; m++) {
-        this.noteLabels.add(markers[m], x + (m - (markers.length - 1) / 2) * .33 * size, y + height / 2 + .14 * size, z + lift,
-          .34 * size, .21 * size, alpha);
+      const labelWidth = labelHeight * 4 / 3, lift = .07 + labelHeight * .17;
+      if (label) this.noteLabels.add(label, numberX, y, z + lift, labelWidth, labelHeight, alpha, true);
+      if (openGhost) {
+        this.noteLabels.add('×', start + GHOST_WIDTH * size / 2, y, z + lift, labelWidth, labelHeight, alpha, true);
+        start += GHOST_WIDTH * size;
+      }
+      for (let i = 0; i < icons.length; i++) {
+        const onChip = icons[i] === chip, slot = (onChip ? CHIP_WIDTH : TECHNIQUE_ICONS[icons[i]].width) * size;
+        const glyph = onChip ? chipGlyph(icons[i], headColor) : icons[i];
+        this.noteLabels.add(glyph, start + slot / 2, y, z + lift, labelWidth, labelHeight, alpha, true);
+        start += slot;
       }
     }
     if (note.end - Math.max(time, note.time) <= (target === null ? .09 : 0)) return;
@@ -363,11 +410,23 @@ export class Highway {
     const dx = x - tailX, dz = z - tailZ;
     this.instance(this.tails, this.tails.count++, (x + tailX) / 2, y, (z + tailZ) / 2,
       open ? HAND_SPAN - .1 : target === null ? .12 : .18, .045, Math.max(.01, Math.hypot(dx, dz)), color, Math.atan2(dx, dz));
-    if (target !== null && note.end <= time + spawnSeconds) {
-      // Pitched slides end on their destination fret, unpitched ones on an arrow.
-      const endLabel = note.slide_to != null ? this.fretText[target] : target >= note.fret ? '↗' : '↘';
-      this.noteLabels.add(endLabel, tailX, y, tailZ + LABEL_LIFT, .42, .3, noteOpacity(-tailZ, depth));
+    // A pitched slide ends on a small tab with its destination fret, unless a
+    // note there already shows it or the destination is an open string.
+    // An unpitched slide ends on an arrow. Near the end the head covers it.
+    const slideEnd = appearance.slideEnd;
+    if (slideEnd && note.end <= time + spawnSeconds && dz > SLIDE_END_CLEARANCE) {
+      const endSize = this.noteSize(tailZ), endAlpha = noteOpacity(-tailZ, depth), labelHeight = .3 * endSize;
+      this.instance(this.heads, this.heads.count++, tailX, y, tailZ, (slideEnd.length === 2 ? .36 : .28) * endSize,
+        .2 * endSize, .08, color);
+      if (endAlpha > MIN_OPACITY) {
+        this.noteLabels.add(slideEnd, tailX, y, tailZ + .05 + labelHeight * .17, labelHeight * 4 / 3, labelHeight, endAlpha, true);
+      }
     }
+  }
+
+  // Perspective shrinks distant notes; growing them in the world halves that.
+  noteSize(z) {
+    return NOTE_SCALE * (1 + FAR_GROWTH * Math.max(0, Math.min(1.28, -z / this.timing.depth)));
   }
 
   updateBeats(time) {

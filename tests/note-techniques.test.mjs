@@ -1,15 +1,81 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { fretAt, noteAppearance, slideTarget } from '../static/note-techniques.js';
+import {
+  TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, noteAppearance, noteAppearances, slideTarget
+} from '../static/note-techniques.js';
 import { HandPositionTrack, NoteIndex } from '../static/timeline.js';
 
-test('technique combinations retain all markers and distinguish ghost notes and harmonics', () => {
-  assert.deepEqual(noteAppearance({ fret: 5 }), { label: '5', harmonic: false, markers: [] });
-  assert.deepEqual(noteAppearance({ fret: 5, techniques: ['slap', 'ghost', 'palm_mute'] }),
-    { label: '×', harmonic: false, markers: ['S', 'PM'] });
-  assert.deepEqual(noteAppearance({ fret: 12, techniques: ['pop', 'harmonic', 'pinch_harmonic'] }),
-    { label: '12', harmonic: true, markers: ['P', 'H', 'PH'] });
-  assert.deepEqual(noteAppearance({ fret: 7, slide_to: 12, slide_unpitched_to: 15 }).markers, ['SL', 'US']);
+test('techniques become icons on the note, and nothing the note already shows is repeated', () => {
+  assert.deepEqual(noteAppearance({ fret: 5 }), { label: '5', ghost: false, harmonic: false, icons: [], chip: null, slideEnd: null });
+  // Icons keep a fixed order, whatever order the chart lists them in. A
+  // slapped ghost note keeps its number and its slap mark goes on a dark chip.
+  assert.deepEqual(noteAppearance({ fret: 5, techniques: ['palm_mute', 'ghost', 'slap'] }),
+    { label: '5', ghost: true, harmonic: false, icons: ['slap', 'palm_mute'], chip: 'slap', slideEnd: null });
+  assert.equal(noteAppearance({ fret: 15, techniques: ['ghost', 'pop'] }).chip, 'pop');
+  // Any other ghost note shows an × instead of its number.
+  assert.deepEqual(noteAppearance({ fret: 5, techniques: ['palm_mute', 'ghost'] }),
+    { label: '×', ghost: true, harmonic: false, icons: ['palm_mute'], chip: null, slideEnd: null });
+  assert.equal(noteAppearance({ fret: 5, techniques: ['slap'] }).chip, null);
+  // The diamond is the harmonic mark; only a pinch harmonic adds an icon.
+  assert.deepEqual(noteAppearance({ fret: 12, techniques: ['pinch_harmonic', 'harmonic', 'pop', 'bend'] }),
+    { label: '12', ghost: false, harmonic: true, icons: ['pop', 'bend', 'pinch_harmonic'], chip: null, slideEnd: null });
+  assert.deepEqual(noteAppearance({ fret: 7, techniques: ['harmonic'] }).icons, []);
+  // Slides have no label or icon: the diagonal trail is the slide mark.
+  assert.deepEqual(noteAppearance({ fret: 7, slide_to: 12, slide_unpitched_to: 15 }).icons, []);
+  assert.ok(Object.keys(TECHNIQUE_ICONS).every(name => TECHNIQUE_ICONS[name].width > 0));
+});
+
+test('open strings and slides to them never print a 0', () => {
+  assert.equal(noteAppearance({ fret: 0 }).label, null);
+  assert.equal(noteAppearance({ fret: 0, techniques: ['ghost'] }).label, '×');
+  assert.equal(noteAppearance({ fret: 0, slide_to: 5 }).label, null);
+  assert.equal(noteAppearance({ fret: 7, slide_to: 0 }).slideEnd, null);
+});
+
+test('a slide shows its end only where no note already does', () => {
+  const pitched = { time: 1, end: 2, string: 1, fret: 5, slide_to: 7 };
+  assert.equal(noteAppearance(pitched).slideEnd, '7');
+  assert.equal(noteAppearance(pitched, true).slideEnd, null);
+  assert.equal(noteAppearance({ fret: 12, slide_unpitched_to: 3 }).slideEnd, 'slide_down');
+  assert.equal(noteAppearance({ fret: 3, slide_unpitched_to: 12 }).slideEnd, 'slide_up');
+  // A pitched slide defines the path when a chart carries both kinds.
+  assert.equal(noteAppearance({ fret: 3, slide_to: 5, slide_unpitched_to: 12 }).slideEnd, '5');
+  const landing = { time: 2.04, end: 3, string: 1, fret: 7 };
+  const elsewhere = [{ time: 2, end: 3, string: 2, fret: 7 }, { time: 2, end: 3, string: 1, fret: 8 },
+    { time: 2.5, end: 3, string: 1, fret: 7 }];
+  assert.equal(noteAppearances([pitched, landing]).get(pitched).slideEnd, null);
+  assert.equal(noteAppearances([pitched, ...elsewhere]).get(pitched).slideEnd, '7');
+  assert.equal(noteAppearances([pitched, landing]).get(landing).label, '7');
+});
+
+test('icons are painted in ink with their own canvas paths', () => {
+  const calls = [];
+  const context = new Proxy({}, {
+    get: (target, name) => (name in target ? target[name] : (...args) => calls.push([name, ...args])),
+    set: (target, name, value) => { target[name] = value; return true; }
+  });
+  for (const name of Object.keys(TECHNIQUE_ICONS)) {
+    calls.length = 0;
+    drawIcon(context, name, 64, 49);
+    assert.ok(calls.some(([call]) => call === 'fill' || call === 'stroke' || call === 'fillText'), name);
+    assert.equal(calls[0][0], 'save'); assert.equal(calls.at(-1)[0], 'restore');
+  }
+  assert.equal(context.fillStyle, '#0a1118');
+});
+
+test('a chip is a dark rounded square with the icon in the note colour on top', () => {
+  const calls = [], styles = [];
+  const context = new Proxy({}, {
+    get: (target, name) => (name in target ? target[name] : (...args) => calls.push([name, ...args])),
+    set: (target, name, value) => { if (name === 'fillStyle') styles.push(value); target[name] = value; return true; }
+  });
+  drawChip(context, 'pop', 64, 49, '#66b7f1');
+  assert.deepEqual(styles, ['#0a1118', '#66b7f1']);
+  const names = calls.map(([name]) => name);
+  assert.ok(names.indexOf('roundRect') < names.indexOf('fill'));
+  assert.ok(names.lastIndexOf('fill') > names.indexOf('scale'));
+  assert.equal(names[0], 'save'); assert.equal(names.at(-1), 'restore');
+  assert.equal(chipGlyph('pop', '#66b7f1'), 'pop@#66b7f1');
 });
 
 test('slide paths keep absolute fret positions before playback and after arbitrary seeks', () => {

@@ -26,8 +26,17 @@ header { min-height: 92px; display: flex; align-items: center; justify-content: 
 .note-techniques { color: #9bb2bf; font-size: 11px; }
 .note-techniques summary { cursor: pointer; color: #c4d9df; }
 .note-techniques dl { display: grid; gap: 6px; margin: 12px 0; }
-.note-techniques dl > div { display: flex; align-items: baseline; gap: 7px; }
-.note-techniques dt { min-width: 21px; font-weight: 700; color: #edf8fa; }
+.note-techniques dl > div { display: flex; align-items: center; gap: 7px; }
+/* Legend tiles mirror the highway: dark icons printed on a note-coloured tab. */
+.note-techniques dt { flex: none; display: grid; place-items: center; width: 24px; height: 18px; border-radius: 2px; background: #f4ca6a; }
+.note-techniques dt.diamond { width: 16px; height: 16px; margin: 1px 4px; transform: rotate(45deg); }
+.note-techniques dt.diamond svg { transform: rotate(-45deg); }
+.note-techniques dt svg { width: 24px; height: 18px; fill: #0a1118; stroke: #0a1118; stroke-width: 11; stroke-linecap: round; stroke-linejoin: round; }
+.note-techniques dt svg :is(polyline, line, path) { fill: none; }
+.note-techniques dt svg .chip { stroke: none; }
+.note-techniques dt svg .on-chip { stroke: #f4ca6a; stroke-width: 9.4; }
+.note-techniques dt svg text { stroke: none; font: 800 66px "Segoe UI", sans-serif; text-anchor: middle; dominant-baseline: middle; }
+.note-techniques dt svg text.small { font-size: 50px; }
 .note-techniques dd { margin: 0; }
 .note-techniques p { line-height: 1.5; margin: 0 0 12px; }
 .library { flex: 1; display: flex; flex-direction: column; min-height: 0; padding-top: 22px; }
