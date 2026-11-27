@@ -23,6 +23,13 @@ BATCH_MEMBERSHIPS = 512
 BATCH_SECONDS = 1.0
 
 
+def is_song_file(name: str) -> bool:
+    """ToneLib songs and Windows Rocksmith archives. Mac archives (_m.psarc)
+    carry no Windows charts, so they would only list unplayable duplicates."""
+    name = name.lower()
+    return name.endswith(SONG_SUFFIXES) and not name.endswith("_m.psarc")
+
+
 def read_metadata(path: Path) -> list[dict]:
     """The catalog records for every playable song in one file."""
     return rocksmith_metadata(path) if path.suffix.lower() == ".psarc" else tonelib_metadata(path)
@@ -196,7 +203,7 @@ class Scanner:
             dirs[:] = [d for d in dirs if d.lower() not in EXCLUDED and not (Path(folder) / d).is_symlink()]
             for name in names:
                 source = Path(folder) / name
-                if source.suffix.lower() in SONG_SUFFIXES and not source.is_symlink():
+                if is_song_file(name) and not source.is_symlink():
                     yield source
 
     def _read(self, source: Path, full: str, file_id: str, stamp) -> dict:

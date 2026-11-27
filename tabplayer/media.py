@@ -18,7 +18,7 @@ from pathlib import Path
 
 from .chart import CHART_VERSION, ImportFailure, audio_suffix
 from .psarc import Psarc
-from .rocksmith import NO_WINDOW, rocksmith_audio
+from .rocksmith import NO_WINDOW, find_audio
 
 PREVIEW_SECONDS = 30
 PREVIEW_TIMEOUT = 45
@@ -121,15 +121,16 @@ def preview_source(song: dict, temp: Path) -> tuple[Path, float]:
     start = min(30, metadata["duration"] * .2)
     if path.suffix.lower() == ".psarc":
         archive = Psarc(path)
-        entry = rocksmith_audio(archive, metadata["attrs"], preview=True)
-        if entry:
+        audio = find_audio(archive, metadata["attrs"], preview=True)
+        if audio:
             start = 0  # Rocksmith ships its own excerpt.
         else:
-            entry = rocksmith_audio(archive, metadata["attrs"])
-        if not entry:
+            audio = find_audio(archive, metadata["attrs"])
+        if not audio:
             raise ImportFailure("No matching preview audio was found.")
         source = temp / "source.wem"
-        source.write_bytes(archive.read(entry))
+        holder, entry = audio
+        source.write_bytes(holder.read(entry))
         return source, start
     with zipfile.ZipFile(path) as archive, archive.open(metadata["audio_entry"]) as backing:
         magic = backing.read(12)

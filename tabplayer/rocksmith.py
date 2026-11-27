@@ -101,6 +101,36 @@ def rocksmith_audio(archive: Psarc, attrs: dict, *, preview=False) -> str | None
     return max(wems, key=lambda n: archive.entries[archive.files[n]][1]) if wems else None
 
 
+def game_songs(path: Path) -> Path | None:
+    """The game's own songs.psarc, beside the dlc folder that holds `path`."""
+    for folder in path.parents[:2]:
+        candidate = folder / "songs.psarc"
+        if candidate.is_file() and candidate.resolve() != path.resolve():
+            return candidate
+    return None
+
+
+def find_audio(archive: Psarc, attrs: dict, *, preview=False) -> tuple[Psarc, str] | None:
+    """The archive and entry holding a song's audio.
+
+    The Rocksmith 1 DLC compatibility pack ships charts only; the game keeps
+    their sound banks in its own songs.psarc. That is only consulted for an
+    exact bank name, and only when the song's file has no audio of its own.
+    """
+    wem = rocksmith_audio(archive, attrs, preview=preview)
+    if wem:
+        return archive, wem
+    bank_name = Path(attrs.get("PreviewBankPath" if preview else "SongBank", "")).name
+    shared = game_songs(archive.path) if bank_name else None
+    if shared:
+        songs = Psarc(shared)
+        for bank in (n for n in songs.files if n.endswith(".bnk") and Path(n).name == bank_name):
+            wem = bank_audio(songs, bank)
+            if wem:
+                return songs, wem
+    return None
+
+
 def decode_audio(archive: Psarc, wem: str, destination: Path) -> str:
     if not DECODER.exists():
         raise ImportFailure("The Rocksmith audio decoder is missing. Launch with Start Player.cmd to set it up.")
@@ -131,10 +161,10 @@ def read_rocksmith(path: Path, destination: Path, arrangement: str | None = None
         raise ImportFailure("The Windows bass chart is missing. Please use a _p.psarc file.")
     notes, beats = parse_sng(archive.read(sng_name))
     tuning = bass_tuning(attrs)
-    wem = rocksmith_audio(archive, attrs)
-    if wem is None:
+    audio = find_audio(archive, attrs)
+    if audio is None:
         raise ImportFailure("No matching backing audio was found in this Rocksmith file.")
-    audio_name = decode_audio(archive, wem, destination)
+    audio_name = decode_audio(*audio, destination)
     return finish_chart({"title": attrs.get("SongName") or path.stem,
                          "artist": attrs.get("ArtistName", ""), "format": "Rocksmith 2014",
                          "arrangement": "Bass", "strings": string_names(tuning), "tuning": tuning,

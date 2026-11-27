@@ -17,8 +17,8 @@ from Crypto.Cipher import AES
 from tabplayer.catalog import Library
 from tabplayer.chart import CHART_VERSION, ImportFailure
 from tabplayer.media import ForwardReader, MediaJobs, remove_leftovers, trim_cache
-from tabplayer.rocksmith import PROFILE_KEY, rocksmith_audio
-from tabplayer.scanner import read_metadata
+from tabplayer.rocksmith import PROFILE_KEY, find_audio, rocksmith_audio
+from tabplayer.scanner import is_song_file, read_metadata
 from test_importers import make_song
 
 
@@ -508,3 +508,35 @@ class PipeTests(unittest.TestCase):
         archive = Archive()
         self.assertEqual(rocksmith_audio(archive, {'SongBank': 'b.bnk'}), 'audio/200.wem')
         self.assertEqual(rocksmith_audio(archive, {'PreviewBankPath': 'a_preview.bnk'}, preview=True), 'audio/101.wem')
+
+    def test_rs1_compatibility_audio_comes_from_the_game_songs_archive(self):
+        class Archive:
+            def __init__(self, path, banks):
+                self.path, self.banks = path, banks
+                self.files = dict.fromkeys([f'audio/{b}' for b in banks] + [f'audio/{i}.wem' for i in banks.values()])
+                self.entries = {}
+
+            def read(self, name):
+                return b'DIDX' + struct.pack('<IIII', 12, self.banks[Path(name).name], 0, 1)
+        with tempfile.TemporaryDirectory() as temp:
+            game = Path(temp)
+            (game / 'dlc').mkdir()
+            (game / 'songs.psarc').touch()
+            pack = Archive(game / 'dlc' / 'rs1compatibilitydlc_p.psarc', {'song_two.bnk': 7})
+            songs = Archive(game / 'songs.psarc', {'song_one.bnk': 100, 'song_one_preview.bnk': 101})
+            with patch('tabplayer.rocksmith.Psarc', return_value=songs), \
+                 patch('tabplayer.rocksmith.rocksmith_bass', return_value=[{'SongKey': 'one'}, {'SongKey': 'two'}]):
+                attrs = {'SongBank': 'song_one.bnk', 'PreviewBankPath': 'song_one_preview.bnk'}
+                self.assertEqual(find_audio(pack, attrs), (songs, 'audio/100.wem'))
+                self.assertEqual(find_audio(pack, attrs, preview=True), (songs, 'audio/101.wem'))
+                # A song's own bank always wins over the game's.
+                self.assertEqual(find_audio(pack, {'SongBank': 'song_two.bnk'}), (pack, 'audio/7.wem'))
+                self.assertIsNone(find_audio(pack, {'SongBank': 'song_missing.bnk'}))
+                (game / 'songs.psarc').unlink()
+                self.assertIsNone(find_audio(pack, attrs))
+
+    def test_mac_rocksmith_archives_are_not_indexed(self):
+        self.assertTrue(is_song_file('artist_song_v1_p.psarc'))
+        self.assertTrue(is_song_file('Track.SONG'))
+        self.assertFalse(is_song_file('artist_song_v1_m.psarc'))
+        self.assertFalse(is_song_file('CHERUBROCK_M.PSARC'))
