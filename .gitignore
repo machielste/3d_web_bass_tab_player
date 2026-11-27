@@ -13,3 +13,4 @@ __pycache__/
 !.env.example
 *.psarc
 *.song
+.claude/settings.local.json
