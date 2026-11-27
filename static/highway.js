@@ -24,7 +24,8 @@ const ACTIVE_COLOR = '#e9fff6';
 const GHOST_WIDTH = .22;    // Room for the × of a muted open string, relative to note size.
 // A note is as wide as what it prints, relative to note size: side padding,
 // the fret number, a gap, its icons and a thin rim of colour after the last.
-const NOTE_PADDING = .05, MARK_GAP = .035, NOTE_RIM = .025, MIN_NOTE_WIDTH = .24;
+// A note without marks has a standard width, a rectangle like a Rocksmith gem.
+const NOTE_PADDING = .05, MARK_GAP = .035, NOTE_RIM = .025, PLAIN_NOTE_WIDTH = .44;
 const CHIP_WIDTH = .23;     // A ghost note's dark slap or pop chip.
 const SLIDE_END_CLEARANCE = 1.2;  // World depth below which a slide's end tab would cover its head.
 // Per visible note: the head, a technique tab beside it and a slide end tab.
@@ -373,7 +374,7 @@ export class Highway {
       width = (NOTE_PADDING + MARK_GAP + NOTE_RIM) * size + numberWidth + iconsWidth;
       numberX = x - width / 2 + NOTE_PADDING * size + numberWidth / 2;
       start = numberX + numberWidth / 2 + MARK_GAP * size;
-    } else if (!open) width = Math.max(MIN_NOTE_WIDTH * size, 2 * NOTE_PADDING * size + numberWidth);
+    } else if (!open) width = Math.max(PLAIN_NOTE_WIDTH * size, 2 * NOTE_PADDING * size + numberWidth);
     const height = (open ? .09 : diamond ? .36 : active ? .32 : .26) * size;
     this.instance(this.heads, this.heads.count++, x, y, z, width, height, .12, headColor, 0, diamond ? Math.PI / 4 : 0);
     const openGhost = open && appearance.label === '×', tile = (active ? .32 : .26) * size;

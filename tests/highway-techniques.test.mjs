@@ -171,7 +171,7 @@ test('marks on an open string sit on a tile at the centre of its bar', () => {
   assert.ok(Math.abs(chip.x - (slapped.handTrack.startAt(1) + 2)) < 1e-6);
 });
 
-test('a note is only as wide as its number and marks, centred on its fret', () => {
+test('a plain note has a standard width; marks widen a note, centred on its fret', () => {
   const notes = [[5, []], [15, []], [5, ['slap']], [5, ['slap', 'ghost']], [15, ['pop', 'ghost']], [7, ['ghost']]]
     .map(([fret, techniques], string) => ({ time: 1, end: 1, fret, string: string % 4, techniques }));
   const widths = notes.map(note => {
@@ -185,8 +185,8 @@ test('a note is only as wide as its number and marks, centred on its fret', () =
     return head.x / highway.noteSize(0);
   });
   const [five, fifteen, slap, slapGhost, popGhost, ghost] = widths;
-  assert.ok(five < fifteen && fifteen < .44, 'plain notes are narrower than before');
-  assert.ok(slap > five && Math.abs(slap - slapGhost) < 1e-9, 'the chip takes the place of the mark');
-  assert.ok(popGhost > slapGhost && slapGhost < .44 + .23, 'narrower than a note with a tab');
-  assert.ok(ghost < .44);
+  const plain = .44;
+  for (const width of [five, fifteen, ghost]) assert.ok(Math.abs(width - plain) < 1e-6, 'plain notes share one width');
+  assert.ok(slap > plain && Math.abs(slap - slapGhost) < 1e-9, 'the chip takes the place of the mark');
+  assert.ok(popGhost > slapGhost && slapGhost < plain + .23, 'narrower than a note with a tab');
 });

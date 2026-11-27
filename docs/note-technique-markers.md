@@ -30,7 +30,7 @@ A fretted note is one block centred on its fret. It is sized to what it prints:
 ```
 
 - All sizes are in note-size units (`noteSize(z)`, which grows with distance).
-- A note with no marks is `max(.24, .05 + number + .05)`. Compared with the old fixed width of .44, a one-digit note is about 40% narrower and a two-digit note about 10% narrower.
+- A note with no marks has a standard width of .44 (`PLAIN_NOTE_WIDTH`), a Rocksmith-like rectangle, whatever its number. It only grows if a number needs more than `.05 + number + .05`. An earlier version sized plain notes to their number (at least .24), which made one-digit notes look square next to notes with marks.
 - With a mark, the number sits slightly left of the fret.
 - Icon slot widths come from `TECHNIQUE_ICONS[name].width`. A chip slot is `CHIP_WIDTH` (.23).
 - Open strings put the × and any marks on a tile at the bar's centre. Harmonic diamonds keep the older layout: number on the diamond, marks on a tab to the right.
