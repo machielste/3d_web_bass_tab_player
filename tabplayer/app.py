@@ -1,4 +1,4 @@
-"""Loopback-only server. No song data leaves this computer."""
+"""Loopback-only server. Song data leaves this computer only for an AI review pass you start."""
 
 from __future__ import annotations
 
@@ -12,6 +12,7 @@ from . import charts
 from .catalog import Library
 from .media import MediaJobs, remove_leftovers
 from .paths import DECODER, STATE_ROOT
+from .review import Review, find_engine
 from .web import LocalServer
 
 
@@ -46,7 +47,10 @@ def main():
     remove_leftovers(STATE_ROOT / ".cache/incoming", "*")
     remove_leftovers(STATE_ROOT / ".cache/library", "preview-*", "*.tmp")
     server.library = Library(STATE_ROOT / ".data/library.sqlite3", STATE_ROOT / ".cache/library")
-    server.jobs = MediaJobs(server.library, charts.prepare, charts.CACHE, DECODER)
+    server.review = Review(charts.prepare, find_engine())
+    if chart:
+        server.review.register(chart["id"], args.file)
+    server.jobs = MediaJobs(server.library, charts.prepare, charts.CACHE, DECODER, on_play=server.review.register)
     server.library.start()
     url = f"http://127.0.0.1:{server.server_port}/{song}"
     print(f"Tab Player: {url}", flush=True)

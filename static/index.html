@@ -38,6 +38,12 @@
     <div id="playback" class="playback" hidden>
     <section id="stage" aria-label="3D bass note highway">
       <div id="empty" class="empty"><span class="empty-line"></span><p>Open a song to begin.</p></div>
+      <div id="comment-box" class="comment-box" role="dialog" aria-labelledby="comment-state" hidden>
+        <div class="comment-head"><span class="comment-dot" aria-hidden="true"></span><span id="comment-state">Listening…</span><span id="comment-when"></span></div>
+        <textarea id="comment-text" rows="3" placeholder="Say or type what is wrong here, e.g. “that last run should be an octave lower”" aria-label="Comment"></textarea>
+        <p id="comment-error" role="alert"></p>
+        <div class="comment-actions"><button id="comment-mic" class="secondary-button" type="button" aria-pressed="false">● Speak</button><span class="muted">Enter saves · Esc cancels</span><button id="comment-cancel" class="text-button" type="button">Cancel</button><button id="comment-save" class="open-button" type="button">Save</button></div>
+      </div>
     </section>
     <aside class="playback-sidebar" aria-label="Playback controls">
       <nav class="playback-navigation" aria-label="Playback navigation"><button id="player-library" class="text-button" type="button">← Library</button></nav>
@@ -46,14 +52,32 @@
       <div class="playback-transport">
         <div class="playback-buttons"><button id="restart" type="button" disabled aria-label="Restart song" title="Restart song"><span aria-hidden="true">↶</span></button><button id="play" class="play-button" type="button" disabled aria-label="Play" aria-keyshortcuts="Space"><span id="play-icon" aria-hidden="true">▶</span></button><span id="state" class="state" role="status">Ready</span></div>
         <div class="timeline-labels"><output id="elapsed">0:00</output><span aria-hidden="true">/</span><output id="duration">0:00</output></div><input id="seek" type="range" min="0" max="1" step="0.01" value="0" aria-label="Song position" disabled>
+        <div id="review-marks" class="review-marks" aria-hidden="true"></div>
       </div>
       <p id="message" role="status" aria-live="polite" hidden></p>
+      <section id="review" class="review" aria-label="Review and revise" hidden>
+        <p class="eyebrow">REVIEW</p>
+        <p id="review-unavailable" class="muted"></p>
+        <div id="review-body">
+          <select id="review-version" aria-label="Song version"></select>
+          <button id="review-newer" class="text-button review-newer" type="button" hidden></button>
+          <button id="review-record" class="secondary-button review-record" type="button" aria-keyshortcuts="C"><span aria-hidden="true">●</span> Comment here <kbd>C</kbd></button>
+          <ol id="review-comments" class="review-comments" aria-label="Comments for the next revision"></ol>
+          <p id="review-empty" class="muted">Pause anywhere with <kbd>C</kbd> and say what is wrong.</p>
+          <button id="review-revise" class="open-button review-revise" type="button" disabled>Revise with AI</button>
+          <p id="review-status" class="review-status" role="status" aria-live="polite"></p>
+          <div id="review-result" class="review-result" hidden>
+            <div class="review-summary-row"><span id="review-summary"></span><span id="review-nav" class="review-nav"><button id="review-prev" type="button" aria-label="Previous change" aria-keyshortcuts="[">‹</button><button id="review-next" type="button" aria-label="Next change" aria-keyshortcuts="]">›</button></span></div>
+            <ol id="review-replies" class="review-replies" aria-label="Replies"></ol>
+          </div>
+        </div>
+      </section>
       <div class="playback-utility">
         <details id="note-techniques" class="note-techniques" hidden><summary>Note techniques</summary><dl><div><dt><svg viewBox="0 0 128 96" aria-hidden="true"><polyline points="44,50 58,66 85,30"/></svg></dt><dd>Slap</dd></div><div><dt><svg viewBox="0 0 128 96" aria-hidden="true"><line x1="64" y1="73" x2="64" y2="43"/><polygon points="47,46 64,23 81,46"/></svg></dt><dd>Pop</dd></div><div><dt><svg viewBox="0 0 128 96" aria-hidden="true"><text x="64" y="50">×</text></svg></dt><dd>Ghost / dead note (replaces the fret)</dd></div><div><dt><svg viewBox="0 0 128 96" aria-hidden="true"><rect class="chip" x="36" y="23" width="56" height="50" rx="5"/><polyline class="on-chip" points="49.6,49.7 59.7,61.2 79.1,35.3"/></svg></dt><dd>Slapped or popped ghost note (keeps its fret; the mark sits on a dark chip)</dd></div><div><dt><svg viewBox="0 0 128 96" aria-hidden="true"><text class="small" x="64" y="51">PM</text></svg></dt><dd>Palm mute</dd></div><div><dt><svg viewBox="0 0 128 96" aria-hidden="true"><path d="M42 69 Q70 69 70 43"/><polygon points="54,46 70,23 86,46"/></svg></dt><dd>Bend</dd></div><div><dt class="diamond"><svg viewBox="0 0 128 96" aria-hidden="true"><text class="small" x="64" y="51">7</text></svg></dt><dd>Harmonic</dd></div><div><dt><svg viewBox="0 0 128 96" aria-hidden="true"><polygon points="64,23 71.1,41.9 90,49 71.1,56.1 64,75 56.9,56.1 38,49 56.9,41.9"/></svg></dt><dd>Pinch harmonic (on a diamond)</dd></div><div><dt><svg viewBox="0 0 128 96" aria-hidden="true"><line x1="49" y1="64" x2="67" y2="46"/><polygon points="81.8,31.2 62.2,36.8 76.2,50.8"/></svg></dt><dd>Unpitched slide (end of trail)</dd></div></dl><p>Icons are printed on the note after its fret number; each note is only as wide as what it shows. A slide is the diagonal trail between frets; a pitched slide's head counts the frets it passes and its trail ends on a small tab with the destination fret, unless the next note already shows it.</p></details>
         <div class="rendering-setting"><label for="render-resolution">Rendering resolution</label><select id="render-resolution" aria-describedby="render-resolution-help"><option value="native">100% · Native</option><option value="1.5x">150% · Sharper</option><option value="2x">200% · Supersampling</option><option value="performance">Performance · Adaptive</option></select><output id="render-resolution-size" for="render-resolution"></output><p id="render-resolution-help">Follows your display. 200% renders 4× the pixels.</p></div>
         <label class="volume"><span>Volume</span><output id="volume-level" for="volume">70%</output><input id="volume" type="range" min="0" max="1" step="0.01" value="0.7" aria-label="Volume"></label>
         <button id="fullscreen" type="button" aria-keyshortcuts="F"><span aria-hidden="true">⛶</span><span id="fullscreen-label">Fullscreen</span><kbd aria-hidden="true">F</kbd></button>
-        <details id="player-more" class="player-more"><summary>More <span aria-hidden="true">···</span></summary><div><button id="player-open" class="text-button" type="button">Open song…</button><p id="song-source"></p><p><kbd>Space</kbd> Play / pause</p></div></details>
+        <details id="player-more" class="player-more"><summary>More <span aria-hidden="true">···</span></summary><div><button id="player-open" class="text-button" type="button">Open song…</button><p id="song-source"></p><p><kbd>Space</kbd> Play / pause</p><p><kbd>C</kbd> Comment for review · <kbd>[</kbd> <kbd>]</kbd> or <kbd>,</kbd> <kbd>.</kbd> Previous / next change</p></div></details>
       </div>
     </aside>
     </div>

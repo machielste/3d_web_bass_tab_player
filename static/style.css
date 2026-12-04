@@ -227,7 +227,8 @@ kbd { font: 10px "Segoe UI", sans-serif; color: #6b8c9a; border: 1px solid #2b42
   .playback { display: flex; flex-direction: column; }
   #stage { flex: 1; }
   .playback-sidebar { flex-shrink: 0; max-height: 46dvh; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 24px; row-gap: 14px; padding: 14px 22px; border-right: 0; border-top: 1px solid #20303b; }
-  .playback-navigation, .playback-transport, #message, .playback-utility { grid-column: 1 / -1; }
+  .playback-navigation, .playback-transport, #message, .review, .playback-utility { grid-column: 1 / -1; }
+  .review { margin-top: 0; }
   .playback-song, .playback-transport, #message, .legend { margin-top: 0; }
   .legend { align-self: center; }
   .timeline-labels { margin-top: 14px; }
@@ -235,3 +236,57 @@ kbd { font: 10px "Segoe UI", sans-serif; color: #6b8c9a; border: 1px solid #2b42
   #fullscreen { padding: 0; align-self: center; }
   .player-more { grid-column: 1 / -1; margin-top: 12px; }
 }
+/* Review mode: comments, AI revisions and their changes. */
+.review { margin-top: 26px; padding-top: 18px; border-top: 1px solid #21323d; font-size: 11px; color: #9bb2bf; }
+.review .eyebrow { margin-bottom: 10px; }
+#review-unavailable { margin: 0; font-size: 10px; }
+#review-unavailable:empty { display: none; }
+#review-version { width: 100%; min-width: 0; padding: 7px 8px; border: 1px solid #293e49; border-radius: 5px; background: #101a24; color: #c3d3dc; font-size: 11px; text-overflow: ellipsis; }
+.review-newer { display: block; padding: 6px 0 0; color: #b6a9f3; text-align: left; }
+.review-newer.ready { color: #f1a7e4; font-weight: 600; }
+.review-record { display: flex; align-items: center; gap: 7px; width: 100%; margin-top: 12px; padding: 9px 10px; }
+.review-record span { color: #f07b8d; font-size: 10px; }
+.review-record kbd { margin-left: auto; }
+.review-comments { list-style: none; margin: 10px 0 0; padding: 0; max-height: 160px; overflow-y: auto; scrollbar-width: thin; }
+.review-comments li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: start; padding: 5px 0; border-bottom: 1px solid #18252f; }
+.review-time { border: 0; padding: 0; background: none; color: #f4ca6a; font-size: 10px; font-variant-numeric: tabular-nums; }
+.review-text { color: #c7d6de; line-height: 1.4; overflow-wrap: anywhere; }
+.review-delete { border: 0; padding: 0 2px; background: none; color: #5e7887; font-size: 10px; }
+.review-delete:hover { color: #ffaaa7; }
+#review-empty { margin: 8px 0 0; font-size: 10px; line-height: 1.5; }
+.review-revise { width: 100%; justify-content: center; margin-top: 12px; padding: 10px 12px; font-size: 12px; }
+.review-status { margin: 8px 0 0; font-size: 10px; line-height: 1.5; color: #8fa4b0; }
+.review-status:empty { display: none; }
+.review-status.running { color: #e1d7a3; }
+.review-status.running::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #e1d7a3; animation: review-pulse 1s ease-in-out infinite alternate; }
+.review-status.failed { color: #ffaaa7; }
+@keyframes review-pulse { from { opacity: .25; } to { opacity: 1; } }
+.review-result { margin-top: 12px; }
+.review-summary-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #f1a7e4; }
+.review-nav { display: flex; gap: 4px; }
+.review-nav button { width: 22px; height: 22px; padding: 0; border: 1px solid #3b2d47; border-radius: 4px; background: #1b1424; color: #f1a7e4; }
+.review-replies { list-style: none; margin: 8px 0 0; padding: 0; max-height: 220px; overflow-y: auto; scrollbar-width: thin; }
+.review-replies li { padding: 7px 0; border-bottom: 1px solid #18252f; }
+.review-quote { display: block; width: 100%; border: 0; padding: 0; background: none; color: #8fa4b0; font-size: 10px; text-align: left; overflow-wrap: anywhere; }
+.review-reply-status { display: inline-block; margin-top: 4px; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; color: #91e5cc; }
+.reply.question .review-reply-status, .reply.not_done .review-reply-status { color: #f4ca6a; }
+.review-replies p { margin: 3px 0 0; color: #c7d6de; line-height: 1.45; }
+.review-marks { position: relative; height: 8px; margin-top: 3px; }
+.review-mark { position: absolute; top: 0; width: 2px; height: 8px; margin-left: -1px; border-radius: 1px; }
+.review-mark.comment { background: #f4ca6a; }
+.review-mark.changed { background: #f15bd0; height: 5px; top: 3px; }
+.review-mark.removed { background: #ff7a7a; height: 5px; top: 3px; }
+.comment-box { position: absolute; z-index: 3; left: 50%; bottom: 52px; transform: translateX(-50%); width: min(560px, calc(100% - 32px)); padding: 14px 16px; background: #0d151ef2; border: 1px solid #34454e; border-radius: 8px; box-shadow: 0 12px 40px #0008; }
+.comment-box.listening { border-color: #f07b8d; }
+.comment-head { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #c8ddd9; }
+.comment-dot { width: 8px; height: 8px; border-radius: 50%; background: #5e7887; }
+.comment-box.listening .comment-dot { background: #f07b8d; animation: review-pulse .7s ease-in-out infinite alternate; }
+#comment-when { margin-left: auto; color: #f4ca6a; font-size: 11px; font-variant-numeric: tabular-nums; }
+#comment-text { width: 100%; margin-top: 10px; padding: 9px 10px; resize: vertical; border: 1px solid #293e49; border-radius: 5px; background: #101a24; color: #e1eaf1; font: 14px/1.45 "Segoe UI", system-ui, sans-serif; }
+#comment-text:focus { outline: none; border-color: #71c1b3; }
+#comment-error { margin: 6px 0 0; color: #ffaaa7; font-size: 11px; }
+#comment-error:empty { display: none; }
+.comment-actions { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.comment-actions .muted { margin-right: auto; font-size: 10px; }
+.comment-actions .open-button { padding: 8px 16px; }
+#comment-mic { padding: 7px 10px; }

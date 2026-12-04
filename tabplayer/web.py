@@ -23,6 +23,7 @@ VERSION = "0.1.0"
 MAX_UPLOAD = 1024 * 1024 * 1024
 MAX_FAVORITES_UPLOAD = 16 * 1024 * 1024
 MAX_JSON_BODY = 8192
+MAX_REVIEW_BODY = 32 * 1024
 PICKER_TIMEOUT = 180
 CONTENT_TYPES = {".js": "text/javascript", ".flac": "audio/flac", ".wav": "audio/wav"}
 THREE = RESOURCE_ROOT / "node_modules/three"
@@ -65,9 +66,9 @@ class LocalServer(ThreadingHTTPServer):
     allow_reuse_address = False
     daemon_threads = True
 
-    def __init__(self, address, library=None, jobs=None):
+    def __init__(self, address, library=None, jobs=None, review=None):
         super().__init__(address, Handler)
-        self.library, self.jobs = library, jobs
+        self.library, self.jobs, self.review = library, jobs, review
         self.picker_lock = threading.Lock()
         self.picker_process = None
 
@@ -120,6 +121,8 @@ class Handler(BaseHTTPRequestHandler):
         try:
             if in_library:
                 return self.library_post(parts.path)
+            if parts.path.startswith("/api/review/"):
+                return self.review_post(parts.path)
             if parts.path != "/api/open":
                 return self.json({"error": "Not found"}, 404)
             self.json(self.open_upload(parse_qs(parts.query).get("name", [""])[0]))
@@ -128,6 +131,7 @@ class Handler(BaseHTTPRequestHandler):
         except Exception:
             traceback.print_exc()
             self.json({"error": "The library request failed." if in_library else
+                       "The review request failed." if parts.path.startswith("/api/review/") else
                        "This file could not be opened by the prototype. Try another .song or _p.psarc file."}, 422)
 
     def open_upload(self, name: str) -> dict:
@@ -186,8 +190,24 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(jobs.submit(kind, str(body.get("id", "")), client, int(body.get("selection", 0))))
         return self.json({"error": "Not found"}, 404)
 
-    def json_body(self, length: int) -> dict:
-        if not 0 <= length <= MAX_JSON_BODY:
+    def review_post(self, path: str):
+        """Comments, AI passes and versions of the song that is open."""
+        review = self.server.review
+        body = self.json_body(int(self.headers.get("Content-Length", "0")), MAX_REVIEW_BODY)
+        song = str(body.get("song", ""))
+        if path == "/api/review/comment":
+            return self.json(review.add_comment(song, int(body.get("version", 1)), float(body.get("time", 0)),
+                                                str(body.get("text", ""))))
+        if path == "/api/review/comment/delete":
+            return self.json(review.delete_comment(song, str(body.get("id", ""))))
+        if path == "/api/review/revise":
+            return self.json(review.revise(song, int(body.get("version", 1))))
+        if path == "/api/review/open":
+            return self.json(review.open_version(song, int(body.get("version", 1))))
+        return self.json({"error": "Not found"}, 404)
+
+    def json_body(self, length: int, limit: int = MAX_JSON_BODY) -> dict:
+        if not 0 <= length <= limit:
             raise ImportFailure("The library request is too large.")
         try:
             body = json.loads(self.rfile.read(length) or b"{}")
@@ -238,6 +258,13 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"app": "tab-player", "version": VERSION})
         if path.startswith("/api/library/"):
             return self.library_get(path, parse_qs(parts.query))
+        if path in ("/api/review/status", "/api/review/job"):
+            song = parse_qs(parts.query).get("song", [""])[0]
+            try:
+                review = self.server.review
+                return self.json(review.status(song) if path.endswith("status") else review.job(song))
+            except ImportFailure as error:
+                return self.json({"error": str(error)}, 422)
         artwork = ART_PATH.fullmatch(path)
         if artwork:
             try:

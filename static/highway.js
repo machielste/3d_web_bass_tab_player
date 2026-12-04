@@ -28,8 +28,11 @@ const GHOST_WIDTH = .22;    // Room for the × of a muted open string, relative 
 const NOTE_PADDING = .05, MARK_GAP = .035, NOTE_RIM = .025, PLAIN_NOTE_WIDTH = .44;
 const CHIP_WIDTH = .23;     // A ghost note's dark slap or pop chip.
 const SLIDE_END_CLEARANCE = 1.2;  // World depth below which a slide's end tab would cover its head.
-// Per visible note: the head, a technique tab beside it and a slide end tab.
-const HEAD_PARTS = 3;
+// Per visible note: the head, a technique tab beside it, a slide end tab and
+// the rim that marks a note changed by the latest review revision.
+const HEAD_PARTS = 4;
+const CHANGED_COLOR = '#ff4fe0';
+const CHANGED_RIM = .16;    // Extra width and height of the rim, relative to note size.
 const ICON_DRAWERS = Object.fromEntries(Object.keys(TECHNIQUE_ICONS)
   .map(name => [name, (context, x, y) => drawIcon(context, name, x, y)]));
 
@@ -109,6 +112,7 @@ export class Highway {
     this.maxFret = Math.max(24, chart.notes.reduce((maximum, n) => Math.max(maximum, n.fret, slideTarget(n) ?? 0), 0));
     this.fretText = Array.from({ length: this.maxFret + 1 }, (_, fret) => String(fret));
     this.appearances = noteAppearances(chart.notes);
+    this.highlights = new Set();
     // Chips are printed in each string's colour and in the colour of a note being played.
     const drawers = { ...ICON_DRAWERS };
     for (const name of CHIP_TECHNIQUES) {
@@ -127,6 +131,12 @@ export class Highway {
     this.setCapacity(Math.max(128, 2 ** Math.ceil(Math.log2(this.index.maximumVisible(this.timing.spawnSeconds) || 1))));
     this.quality.reset();
     this.resize();
+  }
+
+  // Notes to outline as changed, from the chart's own note objects.
+  setHighlights(notes) {
+    this.highlights = notes;
+    this.invalidate();
   }
 
   clearGroup(group) {
@@ -376,6 +386,12 @@ export class Highway {
       start = numberX + numberWidth / 2 + MARK_GAP * size;
     } else if (!open) width = Math.max(PLAIN_NOTE_WIDTH * size, 2 * NOTE_PADDING * size + numberWidth);
     const height = (open ? .09 : diamond ? .36 : active ? .32 : .26) * size;
+    if (this.highlights.has(note)) {
+      // A rim behind the head, wider and taller than it, so the note keeps its own colour.
+      const rim = CHANGED_RIM * size;
+      this.instance(this.heads, this.heads.count++, x, y, z - .05, width + rim, height + rim, .06, CHANGED_COLOR, 0,
+        diamond ? Math.PI / 4 : 0);
+    }
     this.instance(this.heads, this.heads.count++, x, y, z, width, height, .12, headColor, 0, diamond ? Math.PI / 4 : 0);
     const openGhost = open && appearance.label === '×', tile = (active ? .32 : .26) * size;
     if (open && (openGhost || icons.length)) {

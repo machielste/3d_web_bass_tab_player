@@ -180,8 +180,9 @@ def decode_excerpt(decoder: Path, source: Path, clip: Path, start: float):
 class MediaJobs:
     """One decoder at a time. Play jumps queued previews; stale previews skip."""
 
-    def __init__(self, library, prepare, chart_cache: Path, decoder: Path):
+    def __init__(self, library, prepare, chart_cache: Path, decoder: Path, on_play=None):
         self.library, self.prepare, self.chart_cache, self.decoder = library, prepare, chart_cache, decoder
+        self.on_play = on_play  # Called with (chart id, source path) for each opened song.
         self.queue, self.lock = queue.PriorityQueue(), threading.Lock()
         self.jobs, self.latest, self.serial = OrderedDict(), OrderedDict(), 0
         threading.Thread(target=self._run, name="library-media", daemon=True).start()
@@ -242,6 +243,8 @@ class MediaJobs:
         if chart is None:
             chart = self.prepare(Path(song["path"]), arrangement=song["metadata"]["selector"] or None)
             self.library.prepared(song, chart["id"])
+        if self.on_play:
+            self.on_play(chart["id"], Path(song["path"]))
         return chart
 
     def _prepared_chart(self, song: dict) -> dict | None:

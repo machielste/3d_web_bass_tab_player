@@ -6,6 +6,7 @@ import { RenderLoop } from './render-loop.js';
 import { PlaybackClock } from './playback-clock.js';
 import { RenderStats } from './render-stats.js';
 import { resolutionMode } from './render-resolution.js';
+import { ReviewPanel } from './review.js';
 
 const HUD_INTERVAL_MS = 100;
 const audio = $('audio');
@@ -23,6 +24,7 @@ const renderLoop = new RenderLoop({
   isPlaying: canAnimate,
   isVisible: () => highway && !document.hidden && !$('playback').hidden
 });
+const review = new ReviewPanel({ audio, highway: () => highway, switchChart, seek: seekTo, play, message });
 const library = new SongLibrary(song => openSong(`Opening ${song.title}…`, 'Could not open this song.', async current => {
   const { job } = await api('play', { id: song.id });
   return waitJob(job, current);
@@ -56,7 +58,7 @@ function setView(player) {
 }
 
 function showLibrary() {
-  ++request; loading = false; message(); setView(false); updateState();
+  ++request; loading = false; message(); review.cancelComment(false); setView(false); updateState();
   document.title = 'Song Library — Tab Player';
 }
 
@@ -120,7 +122,9 @@ async function openSong(opening, failure, load) {
   audio.pause(); loading = true; setView(true); updateState();
   message(opening);
   try {
-    const song = await load(current);
+    const loaded = await load(current);
+    // A reviewed song continues at its latest version.
+    const song = loaded?.format === 'ToneLib' ? await review.preferred(loaded) : loaded;
     if (!song || !current()) return;
     await showSong(song, true, current);
   } catch (error) {
@@ -156,7 +160,32 @@ async function showSong(song, autoplay = true, current = () => true) {
   $('seek').value = '0';
   loading = false;
   updateState();
+  review.load(chart);
   if (autoplay) await play();
+}
+
+// Show another version of the open song at the same moment, still playing if it was.
+async function switchChart(next) {
+  const id = ++request, current = () => id === request;
+  const time = audio.currentTime, resume = !audio.paused && !audio.ended;
+  audio.pause(); loading = true; updateState();
+  try {
+    await showSong(next, false, current);
+    if (!current()) return;
+    if (audio.readyState < 1) {
+      await new Promise(resolve => {
+        audio.addEventListener('loadedmetadata', resolve, { once: true });
+        audio.addEventListener('error', resolve, { once: true });
+      });
+    }
+    if (!current()) return;
+    seekTo(Math.min(time, Number.isFinite(audio.duration) ? audio.duration : time));
+    if (resume) await play();
+  } catch (error) {
+    if (current()) message(error.message || 'This version could not be opened.', true);
+  } finally {
+    if (current()) { loading = false; updateState(); }
+  }
 }
 
 async function openFile() {
@@ -198,6 +227,13 @@ function restart() {
   renderLoop.invalidate(); updateState();
 }
 
+function seekTo(seconds) {
+  audio.currentTime = seconds;
+  resetPlaybackTiming('review-jump');
+  $('seek').value = String(seconds); $('elapsed').textContent = formatTime(seconds);
+  renderLoop.invalidate();
+}
+
 function seek() {
   seeking = true;
   audio.currentTime = Number($('seek').value);
@@ -232,7 +268,9 @@ function keydown(event) {
   if ($('playback').hidden || document.querySelector('dialog[open]') ||
       event.target.closest('input, select, textarea, [contenteditable]')) return;
   const modified = event.ctrlKey || event.altKey || event.metaKey;
-  if (event.code === 'Space' && chart && !loading && !event.target.closest('button, a, summary')) {
+  if (chart && !loading && review.keydown(event)) {
+    event.preventDefault();
+  } else if (event.code === 'Space' && chart && !loading && !event.target.closest('button, a, summary')) {
     event.preventDefault();
     if (!event.repeat) togglePlay();
   } else if (event.key.toLowerCase() === 'f' && !modified && !event.repeat && document.fullscreenEnabled) {

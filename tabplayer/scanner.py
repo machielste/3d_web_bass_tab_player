@@ -200,7 +200,8 @@ class Scanner:
     def _song_files(path: Path, walk_errors: list):
         """Song archives below a folder, without following links."""
         for folder, dirs, names in os.walk(path, onerror=walk_errors.append, followlinks=False):
-            dirs[:] = [d for d in dirs if d.lower() not in EXCLUDED and not (Path(folder) / d).is_symlink()]
+            dirs[:] = [d for d in dirs if d.lower() not in EXCLUDED and not d.lower().endswith(".review")
+                       and not (Path(folder) / d).is_symlink()]
             for name in names:
                 source = Path(folder) / name
                 if is_song_file(name) and not source.is_symlink():
