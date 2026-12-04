@@ -172,13 +172,22 @@ Listen to that version and repeat until it is right.
 3. Add as many comments as you like, then choose **Revise with AI**. Its progress
    shows in the panel, and you can keep listening meanwhile.
 4. When the pass finishes, choose **Listen to vN**. The new version opens at the
-   same moment. Changed notes have a magenta rim and magenta ticks under the
-   timeline. **[** and **]** (or **,** and **.**) jump between changes. Each
-   comment shows the AI's reply. A question from the AI means nothing was
+   same moment. Changes you asked for have a magenta rim and magenta ticks under
+   the timeline. Fixes Claude made on its own are green, including applying your
+   comment beyond the place you named, and are listed under **Fixed on my own**
+   with where and why. **[** and **]** (or **,** and **.**) jump between changes.
+   Each comment shows the AI's reply. A question from the AI means nothing was
    changed for that comment yet, and the comment stays pending.
 5. Pick any earlier version from the version list. A new pass always starts from
    the version you are viewing. Opening the song from the library continues at
    its newest version.
+6. **Instructions for Claude**, at the bottom of the Review panel, holds the
+   standing instructions sent with every pass, for every song. They decide how
+   freely Claude fixes things beyond your comments. By default it applies your
+   requests across the whole song and fixes obvious transcription and fingering
+   problems on its own. Add lines such as "be aggressive about ghost notes",
+   "prefer positions 5–9" or "leave the slap section alone". **Reset to
+   default** restores the built-in text.
 
 Versions are ordinary ToneLib projects in a `<song>.review` folder beside the
 original, for example `Song.bass.review/Song.bass.v3.song`. They open in ToneLib
@@ -187,7 +196,7 @@ each song is listed once. The original project is never modified.
 
 Requirements:
 
-- The transcriber project beside this one (`..	ranscriber_v3`) with its `.venv`.
+- The transcriber project beside this one (`..\transcriber_v3`) with its `.venv`.
   Set `TAB_PLAYER_TRANSCRIBER` to its folder if it lives elsewhere, which the
   portable build needs.
 - Claude Code (`claude`) installed and signed in. Each pass uses your normal

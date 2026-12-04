@@ -290,3 +290,23 @@ kbd { font: 10px "Segoe UI", sans-serif; color: #6b8c9a; border: 1px solid #2b42
 .comment-actions .muted { margin-right: auto; font-size: 10px; }
 .comment-actions .open-button { padding: 8px 16px; }
 #comment-mic { padding: 7px 10px; }
+/* Changes Claude made on its own are green; requested changes stay magenta. */
+.review-summary-row #review-summary { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: baseline; }
+.review-count { color: #8fa4b0; }
+.review-count.requested { color: #f1a7e4; }
+.review-count.own { color: #7dffa9; }
+.review-mark.own { background: #45ff8a; }
+.review-own { margin-top: 10px; }
+.review-own-title { margin: 0; font-size: 9px; letter-spacing: 1px; text-transform: uppercase; color: #7dffa9; }
+.review-own ol { list-style: none; margin: 4px 0 0; padding: 0; max-height: 200px; overflow-y: auto; scrollbar-width: thin; }
+.review-own li { padding: 6px 0; border-bottom: 1px solid #18252f; }
+.review-own-where { font-size: 10px; color: #8fa4b0; }
+.review-own p { margin: 3px 0 0; color: #c7d6de; line-height: 1.45; }
+.review-guidance { margin-top: 14px; padding-top: 10px; border-top: 1px solid #18252f; }
+.review-guidance summary { cursor: pointer; color: #c4d9df; }
+.review-guidance .muted { margin: 8px 0 6px; font-size: 10px; line-height: 1.5; }
+#guidance-text { width: 100%; padding: 7px 8px; resize: vertical; border: 1px solid #293e49; border-radius: 5px; background: #101a24; color: #e1eaf1; font: 11px/1.45 "Segoe UI", system-ui, sans-serif; }
+#guidance-text:focus { outline: none; border-color: #71c1b3; }
+.guidance-actions { display: flex; justify-content: space-between; align-items: center; margin-top: 6px; }
+.guidance-actions .secondary-button { padding: 6px 12px; }
+#guidance-status:empty { display: none; }

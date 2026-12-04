@@ -204,6 +204,8 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(review.revise(song, int(body.get("version", 1))))
         if path == "/api/review/open":
             return self.json(review.open_version(song, int(body.get("version", 1))))
+        if path == "/api/review/guidance":
+            return self.json(review.set_guidance(str(body.get("text", ""))))
         return self.json({"error": "Not found"}, 404)
 
     def json_body(self, length: int, limit: int = MAX_JSON_BODY) -> dict:
@@ -258,10 +260,12 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"app": "tab-player", "version": VERSION})
         if path.startswith("/api/library/"):
             return self.library_get(path, parse_qs(parts.query))
-        if path in ("/api/review/status", "/api/review/job"):
+        if path in ("/api/review/status", "/api/review/job", "/api/review/guidance"):
             song = parse_qs(parts.query).get("song", [""])[0]
             try:
                 review = self.server.review
+                if path.endswith("guidance"):
+                    return self.json(review.guidance())
                 return self.json(review.status(song) if path.endswith("status") else review.job(song))
             except ImportFailure as error:
                 return self.json({"error": str(error)}, 422)

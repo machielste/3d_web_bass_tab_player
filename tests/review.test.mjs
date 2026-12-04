@@ -4,15 +4,20 @@ import { changedNotes, changeTimes } from '../static/review.js';
 
 const note = (time, string, fret) => ({ time, end: time + .25, string, fret });
 
-test('changed notes are found by time, lane and fret', () => {
+test('changed notes are found by time, lane and fret, with who made the change', () => {
   const notes = [note(1, 0, 3), note(1, 1, 3), note(2.000003, 2, 5), note(3, 0, 7)];
   const changes = [
-    { kind: 'changed', before: { time: 1, lane: 0, fret: 1 }, after: { time: 1, lane: 1, fret: 3 } },
-    { kind: 'added', after: { time: 2, lane: 2, fret: 5 } },
-    { kind: 'removed', before: { time: 3, lane: 0, fret: 7 } },
+    { kind: 'changed', origin: 'requested', before: { time: 1, lane: 0, fret: 1 }, after: { time: 1, lane: 1, fret: 3 } },
+    { kind: 'added', origin: 'own', after: { time: 2, lane: 2, fret: 5 } },
+    { kind: 'removed', origin: 'own', before: { time: 3, lane: 0, fret: 7 } },
     { kind: 'refingered', after: { time: 4, lane: 3, fret: 0 } }
   ];
-  assert.deepEqual([...changedNotes(notes, changes)], [notes[1], notes[2]]);
+  assert.deepEqual([...changedNotes(notes, changes)], [[notes[1], 'requested'], [notes[2], 'own']]);
+});
+
+test('changes from versions without origins count as requested', () => {
+  const notes = [note(1, 0, 3)];
+  assert.deepEqual([...changedNotes(notes, [{ kind: 'added', after: { time: 1, lane: 0, fret: 3 } }]).values()], ['requested']);
 });
 
 test('change times are sorted and nearby changes merge into one stop', () => {

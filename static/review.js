@@ -27,20 +27,24 @@ function element(tag, className, text) {
   return node;
 }
 
-// Chart notes a version changed, matched by time, lane and fret.
+// Chart notes a version changed, matched by time, lane and fret, mapped to who
+// made the change: "requested" (a comment asked for it) or "own" (Claude's fix).
 export function changedNotes(notes, changes) {
-  const targets = changes.map(change => change.after).filter(Boolean);
-  const found = new Set();
-  for (const target of targets) {
+  const found = new Map();
+  for (const change of changes) {
+    const target = change.after;
+    if (!target) continue;
     for (const note of notes) {
       if (note.string === target.lane && note.fret === target.fret && Math.abs(note.time - target.time) < TIME_TOLERANCE) {
-        found.add(note);
+        found.set(note, change.origin === 'own' ? 'own' : 'requested');
         break;
       }
     }
   }
   return found;
 }
+
+const countText = (count, noun) => `${count} ${noun}${count === 1 ? '' : 's'}`;
 
 // Distinct change times, for jumping between them.
 export function changeTimes(changes) {
@@ -63,6 +67,7 @@ export class ReviewPanel {
     this.listening = false;
     this.times = [];
     this.ready = null;
+    this.guidance = null;
     this.wire();
   }
 
@@ -354,11 +359,23 @@ export class ReviewPanel {
     const unanswered = job?.state === 'done' && job.result?.state === 'no_changes' ? job.result.replies ?? [] : [];
     const changes = version?.changes ?? [];
     const replies = [...(version?.replies ?? []), ...unanswered];
+    const ownFixes = version?.own_fixes ?? [];
     $('review-result').hidden = !changes.length && !replies.length;
-    $('review-summary').textContent = version && version.number > 1
-      ? `v${version.number}: ${changes.length} note change${changes.length === 1 ? '' : 's'}${version.edits_failed ? ` · ${version.edits_failed} edit${version.edits_failed === 1 ? '' : 's'} rejected` : ''}`
-      : '';
+    const own = changes.filter(change => change.origin === 'own').length;
+    $('review-summary').replaceChildren();
+    if (version && version.number > 1) {
+      const parts = [element('span', 'review-count requested', countText(changes.length - own, 'change')),
+        element('span', 'review-count own', `${own} own fix${own === 1 ? '' : 'es'}`)];
+      if (version.edits_failed) parts.push(element('span', 'review-count', `${version.edits_failed} rejected`));
+      $('review-summary').append(`v${version.number}: `, ...parts);
+    }
     $('review-nav').hidden = !this.times.length;
+    $('review-own').hidden = !ownFixes.length;
+    $('review-own-list').replaceChildren(...ownFixes.map(fix => {
+      const item = element('li');
+      item.append(element('span', 'review-own-where', fix.where), element('p', '', fix.what));
+      return item;
+    }));
     const comments = new Map((this.state?.session?.comments ?? []).map(comment => [comment.id, comment]));
     $('review-replies').replaceChildren(...replies.map(reply => {
       const comment = comments.get(reply.comment);
@@ -375,7 +392,38 @@ export class ReviewPanel {
     const highway = this.host.highway();
     const changes = this.available ? this.currentVersion?.changes ?? [] : [];
     this.times = changeTimes(changes);
-    highway?.setHighlights(this.chart ? changedNotes(this.chart.notes, changes) : new Set());
+    highway?.setHighlights(this.chart ? changedNotes(this.chart.notes, changes) : new Map());
+  }
+
+  // Standing instructions for every AI pass; global, so loaded once when first opened.
+
+  async loadGuidance() {
+    if (this.guidance) return;
+    $('guidance-status').textContent = 'Loading…';
+    try {
+      this.showGuidance(await request('guidance'));
+    } catch (error) {
+      $('guidance-status').textContent = error.message;
+    }
+  }
+
+  showGuidance(guidance) {
+    this.guidance = guidance;
+    $('guidance-text').value = guidance.guidance;
+    $('guidance-status').textContent = guidance.is_default ? 'Using the default instructions.' : 'Your instructions.';
+    $('guidance-reset').disabled = guidance.is_default;
+  }
+
+  async saveGuidance(text) {
+    $('guidance-save').disabled = true;
+    try {
+      this.showGuidance(await request('guidance', { text }));
+      $('guidance-status').textContent = text ? 'Saved. Used from the next pass on.' : 'Back to the default instructions.';
+    } catch (error) {
+      $('guidance-status').textContent = error.message;
+    } finally {
+      $('guidance-save').disabled = false;
+    }
   }
 
   renderMarks() {
@@ -390,8 +438,9 @@ export class ReviewPanel {
     };
     const changes = this.currentVersion?.changes ?? [];
     marks.replaceChildren(
-      ...changes.map(change => mark((change.after ?? change.before).time, change.kind === 'removed' ? 'removed' : 'changed',
-        `${change.kind} ${(change.after ?? change.before).pitch}`)),
+      ...changes.map(change => mark((change.after ?? change.before).time,
+        `${change.kind === 'removed' ? 'removed' : 'changed'}${change.origin === 'own' ? ' own' : ''}`,
+        `${change.origin === 'own' ? 'Claude’s own fix: ' : ''}${change.kind} ${(change.after ?? change.before).pitch}`)),
       ...this.pending.map(comment => mark(comment.time, 'comment', comment.text)));
   }
 
@@ -402,6 +451,9 @@ export class ReviewPanel {
     $('review-newer').addEventListener('click', event => this.openVersion(Number(event.currentTarget.dataset.version)));
     $('review-prev').addEventListener('click', () => this.jump(-1));
     $('review-next').addEventListener('click', () => this.jump(1));
+    $('guidance').addEventListener('toggle', () => { if ($('guidance').open) this.loadGuidance(); });
+    $('guidance-save').addEventListener('click', () => this.saveGuidance($('guidance-text').value.trim()));
+    $('guidance-reset').addEventListener('click', () => this.saveGuidance(''));
     $('comment-mic').addEventListener('click', () => this.listening ? this.stopListening() : this.listen());
     $('comment-save').addEventListener('click', () => this.saveComment());
     $('comment-cancel').addEventListener('click', () => this.cancelComment());

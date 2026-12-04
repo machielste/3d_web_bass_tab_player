@@ -128,6 +128,15 @@ class Review:
         result = self.run("comment", "delete", str(path), comment_id)
         return self._describe(path, session_dir(path), result["status"])
 
+    def guidance(self) -> dict:
+        """The standing instructions sent with every AI pass, and the built-in default."""
+        result = self.run("guidance", "show")
+        return {key: result[key] for key in ("guidance", "is_default", "default")}
+
+    def set_guidance(self, text: str) -> dict:
+        result = self.run("guidance", "set", f"--text={text}") if text.strip() else self.run("guidance", "reset")
+        return {key: result[key] for key in ("guidance", "is_default", "default")}
+
     def revise(self, chart_id: str, version: int) -> dict:
         """Start an AI pass in the background; the page polls :meth:`job`."""
         if self.engine is None:

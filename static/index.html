@@ -69,7 +69,14 @@
           <div id="review-result" class="review-result" hidden>
             <div class="review-summary-row"><span id="review-summary"></span><span id="review-nav" class="review-nav"><button id="review-prev" type="button" aria-label="Previous change" aria-keyshortcuts="[">‹</button><button id="review-next" type="button" aria-label="Next change" aria-keyshortcuts="]">›</button></span></div>
             <ol id="review-replies" class="review-replies" aria-label="Replies"></ol>
+            <div id="review-own" class="review-own" hidden><p class="review-own-title">Fixed on my own</p><ol id="review-own-list" aria-label="Fixes Claude made on its own"></ol></div>
           </div>
+          <details id="guidance" class="review-guidance"><summary>Instructions for Claude</summary>
+            <p class="muted">Sent with every pass, for every song. They set how freely Claude fixes things beyond your comments.</p>
+            <textarea id="guidance-text" rows="9" aria-label="Instructions for Claude"></textarea>
+            <div class="guidance-actions"><button id="guidance-reset" class="text-button" type="button">Reset to default</button><button id="guidance-save" class="secondary-button" type="button">Save</button></div>
+            <p id="guidance-status" class="muted" role="status"></p>
+          </details>
         </div>
       </section>
       <div class="playback-utility">

@@ -27,6 +27,15 @@ elif args[0] == "comment" and args[1] == "add":
     print(json.dumps({"ok": True, "comment": {"id": "c-1", "text": args[-1]}, "status": status}))
 elif args[0] == "comment":
     print(json.dumps({"ok": False, "error": "this comment was already used for a revision"}))
+elif args[0] == "guidance":
+    store = Path(sys.argv[0]).with_name("guidance.txt")
+    if args[1] == "set":
+        store.write_text(args[2].removeprefix("--text="))
+    elif args[1] == "reset":
+        store.unlink(missing_ok=True)
+    text = store.read_text() if store.exists() else "default text"
+    print(json.dumps({"ok": True, "guidance": text, "is_default": not store.exists(),
+                      "default": "default text", "path": str(store)}))
 elif args[0] == "revise":
     print(json.dumps({"event": "progress", "message": "Listening to the bass"}), flush=True)
     print(json.dumps({"ok": True, "event": "done", "result": {"state": "done", "version": 3}}))
@@ -99,6 +108,16 @@ class ReviewBridgeTests(unittest.TestCase):
         self.assertEqual(job["result"]["version"], 3)
         self.assertIn("Listening to the bass", job["messages"])
         self.assertEqual(self.calls()[-1], ["revise", str(self.song.resolve()), "--version", "2"])
+
+    def test_guidance_is_read_and_changed_through_the_engine(self):
+        self.assertEqual(self.review.guidance(), {"guidance": "default text", "is_default": True,
+                                                  "default": "default text"})
+        changed = self.review.set_guidance("-- leave the slap section alone")
+        self.assertEqual(changed["guidance"], "-- leave the slap section alone")
+        self.assertFalse(changed["is_default"])
+        self.assertEqual(self.calls()[-1], ["guidance", "set", "--text=-- leave the slap section alone"])
+        self.assertTrue(self.review.set_guidance("   ")["is_default"])
+        self.assertEqual(self.calls()[-1], ["guidance", "reset"])
 
     def test_library_scans_skip_review_versions(self):
         folder = self.base / "music"
