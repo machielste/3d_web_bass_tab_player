@@ -191,7 +191,8 @@ Requirements:
   Set `TAB_PLAYER_TRANSCRIBER` to its folder if it lives elsewhere, which the
   portable build needs.
 - Claude Code (`claude`) installed and signed in. Each pass uses your normal
-  Claude usage and took about 15–40 seconds in testing.
+  Claude usage. A local fix takes under a minute, a whole-song request a few
+  minutes.
 - Chrome or Edge, with microphone access allowed for the player, for spoken
   comments. Typing always works.
 - Only generated single-track 4/4 ToneLib projects can be reviewed. Rocksmith
