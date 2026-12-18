@@ -13,9 +13,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tabplayer import basstab, charts
-from tabplayer.basstab import read_basstab
+from tabplayer.basstab import basstab_metadata, read_basstab
+from tabplayer.catalog import Library
 from tabplayer.chart import CHART_VERSION, ImportFailure
-from tabplayer.media import MediaJobs
+from tabplayer.media import MediaJobs, preview_source
 from tabplayer.review import Review, find_engine
 from tabplayer.web import LocalServer
 from test_importers import make_song
@@ -109,6 +110,90 @@ class ReaderTests(unittest.TestCase):
         self.assertEqual([path.name for path in destination.parent.iterdir()], ["out"])
 
 
+class LibraryTests(unittest.TestCase):
+    """Finding, previewing and playing projects from the song library."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
+        self.folder = self.base / "music"
+        self.folder.mkdir()
+        self.source = make_basstab(self.folder / "native.basstab",
+                                   {"manifest": {"title": "Deep Groove", "album": "Low End", "year": 1990}})
+        make_song(self.folder / "old.song")
+        patcher = patch.object(charts, "CACHE", self.base / "songs")
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.library = self.open()
+        self.library.add_root(str(self.folder))
+        self.library.scan()
+
+    def open(self):
+        library = Library(self.base / "catalog.sqlite3", self.base / "media")
+        self.addCleanup(library.close)
+        return library
+
+    def test_search_filter_and_details(self):
+        self.assertEqual(self.library.page()["total"], 2)
+        for query in ("deep", "low end", "1990", "BEADG", "nobody"):
+            items = self.library.page(query=query, format="BassTab")["items"]
+            self.assertEqual([item["title"] for item in items], ["Deep Groove"], query)
+        song = items[0]
+        self.assertEqual((song["format"], song["duration"], song["year"], song["tuning"], song["art_url"]),
+                         ("BassTab", 2.0, 1990, ["B", "E", "A", "D", "G"], None))
+        self.assertEqual([item["format"] for item in self.library.page(format="ToneLib")["items"]], ["ToneLib"])
+
+    def test_scanning_reads_neither_notes_nor_audio(self):
+        with patch.object(basstab, "read_notes", side_effect=AssertionError("notes")), \
+                patch.object(basstab, "extract_audio", side_effect=AssertionError("audio")):
+            self.assertEqual(basstab_metadata(self.source)[0]["audio_entry"], "audio/original.flac")
+        with patch("tabplayer.scanner.read_metadata", side_effect=AssertionError("unchanged")):
+            self.library.scan()
+
+    def test_a_broken_project_is_listed_as_skipped(self):
+        (self.folder / "cut.basstab").write_bytes(self.source.read_bytes()[:-30])
+        with zipfile.ZipFile(self.folder / "silent.basstab", "w") as archive:
+            archive.writestr("manifest.json", json.dumps(CONTRACT["manifest"]))
+            archive.writestr("score.json", "{}")
+        self.library.scan()
+        errors = {Path(item["path"]).name: item["error"] for item in self.library.errors()}
+        self.assertIn("damaged", errors["cut.basstab"])
+        self.assertIn("audio/original.flac is missing", errors["silent.basstab"])
+        self.assertEqual(self.library.page()["total"], 2)
+
+    def play(self, library):
+        jobs = MediaJobs.__new__(MediaJobs)  # Without its worker thread.
+        jobs.library, jobs.prepare, jobs.chart_cache, jobs.on_play = library, charts.prepare, charts.CACHE, None
+        return jobs._play(library.source(library.page(format="BassTab")["items"][0]["id"]))
+
+    def test_play_restart_eviction_and_changes(self):
+        chart = self.play(self.library)
+        self.assertEqual((chart["format"], len(chart["notes"])), ("BassTab", 9))
+        song = self.library.page(format="BassTab")["items"][0]
+        self.library.set_favorite(song["id"], True)
+        restarted = self.open()
+        with patch.object(charts, "chart_key", side_effect=AssertionError("The saved chart must be reused")):
+            self.assertEqual(self.play(restarted), chart)
+        audio = charts.CACHE / chart["id"] / chart["audio_file"]
+        audio.unlink()
+        self.assertEqual(self.play(restarted), chart)
+        self.assertEqual(audio.read_bytes(), FLAC)
+        # An edited file under the same name gets a new chart and keeps its favorite.
+        make_basstab(self.source, {"set": [[["score", "notes", 0, "fret"], 6]], "manifest": {"title": "Deep Groove II"}})
+        restarted.scan()
+        changed = self.play(restarted)
+        self.assertNotEqual(changed["id"], chart["id"])
+        self.assertEqual(changed["notes"][0]["fret"], 6)
+        self.assertTrue(restarted.page(format="BassTab", favorites=True)["items"])
+
+    def test_preview_uses_the_embedded_recording(self):
+        song = self.library.source(self.library.page(format="BassTab")["items"][0]["id"])
+        audio, start = preview_source(song, self.base)
+        self.assertEqual((audio.suffix, audio.read_bytes()), (".flac", FLAC))
+        self.assertAlmostEqual(start, .4)
+
+
 class PlaybackTests(unittest.TestCase):
     """The paths a real file takes: the file picker, the cache and audio seeking."""
 
@@ -182,18 +267,6 @@ class PlaybackTests(unittest.TestCase):
         review = Review(charts.prepare, ["engine"])
         review.register(chart["id"], source)
         self.assertFalse(review.status(chart["id"])["available"])
-
-    def test_a_library_play_job_accepts_a_project(self):
-        source = make_basstab(self.folder / "song.basstab")
-
-        class Library:
-            def prepared(self, song, chart_id):
-                self.saved = chart_id
-
-        jobs = MediaJobs.__new__(MediaJobs)  # Without its worker thread.
-        jobs.library, jobs.prepare, jobs.on_play = Library(), charts.prepare, None
-        chart = jobs._play({"path": str(source), "prepared": None, "metadata": {"selector": ""}})
-        self.assertEqual(jobs.library.saved, chart["id"])
 
 
 @unittest.skipUnless((TRANSCRIBER / "tests").is_dir(), "the transcriber is not beside the player")

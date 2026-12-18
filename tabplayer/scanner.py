@@ -10,12 +10,13 @@ import threading
 import time
 from pathlib import Path
 
+from .basstab import basstab_metadata
 from .paths import identity
 from .rocksmith import rocksmith_metadata
 from .tonelib import tonelib_metadata
 
 INDEX_VERSION = 3  # 2: release years, 3: tuning pitches
-SONG_SUFFIXES = (".song", ".psarc")
+READERS = {".basstab": basstab_metadata, ".song": tonelib_metadata, ".psarc": rocksmith_metadata}
 EXCLUDED = {".git", ".cache", ".data", ".tools", ".venv", "node_modules", "$recycle.bin", "system volume information"}
 RESCAN_SECONDS = 300
 BATCH_FILES = 64
@@ -24,15 +25,15 @@ BATCH_SECONDS = 1.0
 
 
 def is_song_file(name: str) -> bool:
-    """ToneLib songs and Windows Rocksmith archives. Mac archives (_m.psarc)
+    """BassTab projects, ToneLib songs and Windows Rocksmith archives. Mac archives (_m.psarc)
     carry no Windows charts, so they would only list unplayable duplicates."""
     name = name.lower()
-    return name.endswith(SONG_SUFFIXES) and not name.endswith("_m.psarc")
+    return name.endswith(tuple(READERS)) and not name.endswith("_m.psarc")
 
 
 def read_metadata(path: Path) -> list[dict]:
     """The catalog records for every playable song in one file."""
-    return rocksmith_metadata(path) if path.suffix.lower() == ".psarc" else tonelib_metadata(path)
+    return READERS[path.suffix.lower()](path)
 
 
 def text(value) -> str:

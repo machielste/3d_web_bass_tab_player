@@ -24,8 +24,26 @@ AUDIO_LIMIT = 1024 * 1024 * 1024
 MAX_SECONDS = 24 * 60 * 60
 MAX_ID_LENGTH = 64
 FLAC_MAGIC = b"fLaC"
+DAMAGED = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
+DAMAGED_MESSAGE = "This BassTab file is damaged. Export it again, or use another copy."
 # The names note-techniques.js draws, in the order the Rocksmith reader lists them.
 TECHNIQUES = ("slap", "pop", "ghost", "harmonic", "pinch_harmonic", "palm_mute", "bend")
+
+
+def basstab_metadata(path: Path) -> list[dict]:
+    """Catalog details only: the manifest and the ZIP directory, no notes or audio."""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            manifest = read_manifest(archive)
+            tuning = read_tuning(manifest)
+            audio = entry_name(manifest, "audio_entry")
+            for name in (audio, entry_name(manifest, "score_entry")):
+                find_entry(archive, name)
+    except DAMAGED:
+        raise ImportFailure(DAMAGED_MESSAGE) from None
+    return [dict(selector="", title=manifest["title"], artist=manifest.get("artist", ""),
+                 album=manifest.get("album", ""), year=manifest.get("year"), duration=float(manifest["duration"]),
+                 tuning=string_names(tuning), pitches=tuning, format="BassTab", cover=None, audio_entry=audio)]
 
 
 def read_basstab(path: Path, destination: Path) -> dict:
@@ -36,23 +54,28 @@ def read_basstab(path: Path, destination: Path) -> dict:
             score = read_json(archive, entry_name(manifest, "score_entry"), SCORE_LIMIT)
             beats, notes = read_beats(score), read_notes(score, len(tuning))
             audio_name = extract_audio(archive, entry_name(manifest, "audio_entry"), destination)
-    except (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError):
-        raise ImportFailure("This BassTab file is damaged. Export it again, or use another copy.") from None
+    except DAMAGED:
+        raise ImportFailure(DAMAGED_MESSAGE) from None
     return finish_chart({"title": manifest["title"], "artist": manifest.get("artist", ""), "format": "BassTab",
                          "arrangement": manifest["arrangement"], "strings": string_names(tuning),
                          "tuning": tuning, "notes": notes, "beats": beats,
                          "duration": float(manifest["duration"]), "audio_file": audio_name})
 
 
-def open_entry(archive: zipfile.ZipFile, name: str, limit: int):
-    """Open one entry by its exact name; the other entries are never touched."""
+def find_entry(archive: zipfile.ZipFile, name: str) -> zipfile.ZipInfo:
+    """One entry by its exact name; the other entries are never touched."""
     entries = [entry for entry in archive.infolist() if entry.filename == name]
     if len(entries) != 1:
         problem = "is missing from" if not entries else "appears more than once in"
         raise ImportFailure(f"{name} {problem} this BassTab file.")
-    if entries[0].file_size > limit:
+    return entries[0]
+
+
+def open_entry(archive: zipfile.ZipFile, name: str, limit: int):
+    entry = find_entry(archive, name)
+    if entry.file_size > limit:
         raise ImportFailure(f"{name} in this BassTab file is too large.")
-    return archive.open(entries[0])
+    return archive.open(entry)
 
 
 def read_json(archive: zipfile.ZipFile, name: str, limit: int) -> dict:

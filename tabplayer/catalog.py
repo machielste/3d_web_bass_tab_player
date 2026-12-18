@@ -25,7 +25,7 @@ from .scanner import Scanner, search_row
 PAGE_LIMIT = 100
 MAX_SNAPSHOTS = 12
 ARTWORK_BUDGET = 64 * 1024 * 1024
-FORMATS = ("Rocksmith 2014", "ToneLib")
+FORMATS = ("BassTab", "Rocksmith 2014", "ToneLib")
 # A song is listed while any folder still contains its file.
 LISTED = "EXISTS(SELECT 1 FROM root_files WHERE file=s.file)"
 SCHEMA = """
