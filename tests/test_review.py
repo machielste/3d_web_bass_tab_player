@@ -1,6 +1,7 @@
 """The bridge to the review engine, with an engine that answers from a script."""
 import hashlib
 import json
+import os
 import sys
 import tempfile
 import threading
@@ -332,6 +333,25 @@ class ReviewBridgeTests(unittest.TestCase):
         target.mkdir()
         self.assertEqual(self.review.export(source_id, 2, target), target / "Native v2.basstab")
         self.assertTrue((target / "Native v2.basstab").is_file())
+
+    def test_saving_a_file_never_makes_a_copy(self):
+        _, source_id = self.add("pack_p.psarc")
+        with self.assertRaisesRegex(ImportFailure, "Comment on this song first"):
+            self.review.export(source_id, 1, self.base)
+        self.assertEqual(self.projects.links(), {})
+
+    def test_a_copy_waits_for_a_scanner_that_holds_its_files(self):
+        _, source_id = self.add("pack_p.psarc")
+        real, busy = os.rename, iter([True, True])
+
+        def rename(old, new):
+            if next(busy, False):
+                raise PermissionError("in use")
+            return real(old, new)
+
+        with patch("tabplayer.projects.os.rename", rename):
+            self.review.add_comment(source_id, 1, 1, "x")
+        self.assertEqual(len(self.projects.links()), 1)
 
     def test_guidance_is_read_and_changed_through_the_engine(self):
         self.assertEqual(self.review.guidance(), {"guidance": "default text", "is_default": True,

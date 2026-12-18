@@ -142,6 +142,10 @@ class Handler(BaseHTTPRequestHandler):
             raise ImportFailure("Choose a song file smaller than 1 GB.")
         suffix = Path(name).suffix.lower()
         if suffix not in charts.SONG_SUFFIXES:
+            # Replying with the upload unread can reset the connection before
+            # the browser sees the reason.
+            while length > 0 and (chunk := self.rfile.read(min(1024 * 1024, length))):
+                length -= len(chunk)
             raise ImportFailure(charts.UNSUPPORTED)
         incoming = STATE_ROOT / ".cache/incoming"
         incoming.mkdir(parents=True, exist_ok=True)

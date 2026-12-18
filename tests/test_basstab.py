@@ -293,8 +293,9 @@ class PlaybackTests(unittest.TestCase):
         self.assertEqual(response.status, 422)
         self.assertIn("note n1 fret", json.loads(body)["error"])
         self.assertEqual(list((self.folder / "songs").iterdir()), [])
-        response, body = self.request("POST", "/api/open?name=song.gp5", b"x")
-        self.assertIn(".basstab", json.loads(body)["error"])
+        for _ in range(20):  # The reason must arrive every time, also for a larger file.
+            response, body = self.request("POST", "/api/open?name=song.gp5", bytes(3_000_000))
+            self.assertIn(".basstab", json.loads(body)["error"])
 
     def test_the_prepared_chart_is_reused_and_evicted_audio_returns(self):
         source = make_basstab(self.folder / "song.basstab")

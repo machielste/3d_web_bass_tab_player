@@ -349,9 +349,9 @@ class Review:
     def export(self, source_id: str, number: int, folder: Path) -> Path:
         """Write a version as a project of its own into ``folder``."""
         source = self.source(source_id)
-        project = self.editable(source)
+        project = self.project_of(source) or source.path
         if project.suffix.lower() != ".basstab":
-            raise ImportFailure("This song's versions are ToneLib files already, in its .review folder.")
+            raise ImportFailure("Comment on this song first. Its versions can be saved from then on.")
         name = project.stem + (f" v{number}" if number > 1 else "")
         output = folder / f"{name}.basstab"
         self.run("export", str(project), "--version", str(number), "--output", str(output))

@@ -90,6 +90,17 @@ def safe_name(title: str) -> str:
     return name or "Song"
 
 
+def rename(staging: Path, folder: Path):
+    """Virus scanners briefly hold new files open, which blocks a rename on Windows."""
+    for attempt in range(40):
+        try:
+            return os.rename(staging, folder)
+        except PermissionError:
+            if attempt == 39:
+                raise
+            time.sleep(.05)
+
+
 class Projects:
     def __init__(self, root: Path):
         self.root = root
@@ -131,7 +142,7 @@ class Projects:
                 if existing is not None:
                     return existing  # Another request made it first; keep that one.
                 folder = self.root / uuid.uuid4().hex
-                os.rename(staging, folder)
+                rename(staging, folder)
                 link = Link(folder, data)
                 self._links[source.id] = link
                 return link
