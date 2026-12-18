@@ -1,5 +1,17 @@
 # Validation
 
+## AI Overhaul — 2026-12-18
+
+With the real server and engine and a scripted stand-in for Claude: success, no
+change, an unreadable answer, a missing runner, cancelling, a restart, and a comment
+on an overhauled version that kept its techniques. In the browser: the dialog for a
+Rocksmith song and a native one, progress with the dialog closed, the result with its
+uncertain places, jumping to one, and cancelling.
+
+A real pass with Claude Code was started once on a copy of a song and ended at once,
+because the Claude login on this computer had expired. The reason was reported and
+nothing was saved. **No real overhaul by Claude has been completed or judged yet.**
+
 ## Native versions and personal copies — 2026-12-18
 
 Run through the real server and review engine with a disposable library and a

@@ -36,15 +36,17 @@ if args[0] in ("import", "migrate"):
     shutil.copyfile(here.with_name("native.basstab"), option("--output"))
     print(json.dumps({"ok": True})); sys.exit()
 if args[0] == "guidance":
-    store = here.with_name("guidance.txt")
-    if args[1] == "set":
-        store.write_text(args[2].removeprefix("--text="))
-    elif args[1] == "reset":
+    store = here.with_name(f"guidance-{args[2]}.txt")
+    if args[3] == "set":
+        store.write_text(args[4].removeprefix("--text="))
+    elif args[3] == "reset":
         store.unlink(missing_ok=True)
     text = store.read_text() if store.exists() else "default text"
     print(json.dumps({"ok": True, "guidance": text, "is_default": not store.exists(),
                       "default": "default text", "path": str(store)})); sys.exit()
-song = Path(args[1]) if args[0] != "comment" else Path(args[2])
+if args[0] == "overhaul" and args[1] == "publish":
+    print(json.dumps({"ok": True, "result": {"state": "done", "version": 4}})); sys.exit()
+song = Path(args[1]) if args[0] not in ("comment", "overhaul") else Path(args[2])
 native = song.suffix == ".basstab"
 folder = song.with_name((song.name if native else song.stem) + ".review")
 second = {"number": 2, "song": str(song), "snapshot": str(folder / "v2.json")} if native else {
@@ -62,7 +64,12 @@ elif args[0] == "export":
     shutil.copyfile(song, option("--output")); print(json.dumps({"ok": True}))
 elif args[0] == "cancel":
     here.with_name("cancelled").touch(); print(json.dumps({"ok": True, "cancelled": True}))
-elif args[0] == "revise":
+elif args[0] == "overhaul" and args[1] == "inputs":
+    print(json.dumps({"ok": True, "inputs": [{"kind": "score", "sent": True, "detail": "Notes"}]}))
+elif args[0] == "overhaul" and args[1] == "prepare":
+    trial = folder / "trials" / "overhaul-1"; trial.mkdir(parents=True); (trial / "trial.json").write_text("{}")
+    print(json.dumps({"ok": True, "folder": str(trial)}))
+elif args[0] in ("revise", "overhaul"):
     print(json.dumps({"event": "progress", "message": "Listening to the bass"}), flush=True)
     while here.with_name("slow").exists():
         if here.with_name("cancelled").exists():
@@ -332,9 +339,60 @@ class ReviewBridgeTests(unittest.TestCase):
         changed = self.review.set_guidance("-- leave the slap section alone")
         self.assertEqual(changed["guidance"], "-- leave the slap section alone")
         self.assertFalse(changed["is_default"])
-        self.assertEqual(self.calls()[-1], ["guidance", "set", "--text=-- leave the slap section alone"])
+        self.assertEqual(self.calls()[-1], ["guidance", "--mode", "review", "set", "--text=-- leave the slap section alone"])
+        self.assertTrue(self.review.guidance("overhaul")["is_default"])  # Kept apart.
         self.assertTrue(self.review.set_guidance("   ")["is_default"])
-        self.assertEqual(self.calls()[-1], ["guidance", "reset"])
+        self.assertEqual(self.calls()[-1], ["guidance", "--mode", "review", "reset"])
+        with self.assertRaises(ImportFailure):
+            self.review.guidance("../secrets")
+
+    # AI Overhaul
+
+    def test_planning_an_overhaul_creates_nothing(self):
+        path, source_id = self.add("pack_p.psarc", title="Deep Groove")
+        before = sorted(p for p in self.base.rglob("*") if p.name != "calls.jsonl")
+        plan = self.review.overhaul_plan(source_id)
+        self.assertEqual((plan["title"], plan["copies_on_edit"], plan["last_minutes"], plan["prepared"]),
+                         ("Deep Groove", True, None, []))
+        self.assertTrue(plan["inputs"][0]["sent"])
+        self.assertEqual([version["number"] for version in plan["versions"]], [1])
+        self.assertEqual(self.calls(), [["overhaul", "inputs", str(path)]])
+        self.assertEqual(sorted(p for p in self.base.rglob("*") if p.name != "calls.jsonl"), before)
+        self.assertFalse(self.review.overhaul_plan("c" * 64)["available"])
+
+    def test_an_overhaul_copies_the_song_and_runs_beside_others(self):
+        _, first = self.add("pack_p.psarc", title="One")
+        _, second = self.add("music/Native.basstab", title="Two")
+        (self.base / "slow").touch()
+        self.review.overhaul(first, 1, "-- the solo")
+        self.review.overhaul(second, 2, "")
+        project = self.projects.find(first).project
+        self.assertIn(["overhaul", "run", str(project), "--version", "1", "--request=-- the solo"], self.calls_until(2))
+        with self.assertRaisesRegex(ImportFailure, "already running"):
+            self.review.overhaul(first, 1, "")
+        self.assertEqual({(job["title"], job["mode"], job["state"]) for job in self.review.running()},
+                         {("One", "overhaul", "running"), ("Two", "overhaul", "running")})
+        self.assertEqual(self.review.overhaul_plan(first)["job"]["state"], "running")
+        (self.base / "slow").unlink()
+        self.assertEqual(self.finish(first)["result"]["version"], 3)
+        self.assertEqual(self.finish(second)["state"], "done")
+
+    def calls_until(self, count):
+        deadline = time.monotonic() + 20
+        while len(runs := [call for call in self.calls() if call[:2] == ["overhaul", "run"]]) < count \
+                and time.monotonic() < deadline:
+            time.sleep(.05)
+        return runs
+
+    def test_a_folder_for_another_agent_comes_back_by_name_only(self):
+        _, source_id = self.add("music/Native.basstab")
+        folder = self.review.prepare_overhaul(source_id, 1, "", ' "C:\\Videos\\cover.mp4" ')
+        self.assertEqual(self.calls()[-1][-2:], ["--video", "C:\\Videos\\cover.mp4"])
+        self.assertEqual([item["name"] for item in self.review.overhaul_plan(source_id)["prepared"]], [folder["name"]])
+        self.assertEqual(self.review.publish_overhaul(source_id, folder["name"])["version"], 4)
+        for name in ("..", "../../elsewhere", "", "overhaul-2"):
+            with self.assertRaisesRegex(ImportFailure, "no longer exists"):
+                self.review.publish_overhaul(source_id, name)
 
     def test_library_scans_skip_review_versions(self):
         folder = self.base / "music"

@@ -183,7 +183,7 @@ def song_source(song: dict) -> Source:
     if song.get("source"):  # Played from its personal copy.
         return song["source"]
     metadata = song["metadata"]
-    return Source(Path(song["path"]), metadata["selector"], {key: metadata.get(key) for key in ("album", "year")})
+    return Source(Path(song["path"]), metadata["selector"], {key: metadata.get(key) for key in ("title", "album", "year")})
 
 
 class MediaJobs:

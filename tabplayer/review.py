@@ -10,6 +10,9 @@ project's own environment. The original file is never changed:
   (:mod:`tabplayer.projects`), and its versions live there. A generated
   ToneLib song that was already reviewed takes its history along.
 
+An AI Overhaul goes over a whole song without comments. It runs as the same kind
+of background pass, so a song has at most one, and other songs stay playable.
+
 The browser refers to a song by its source id, which is its library id, and to a
 version by number. The server only resolves songs it opened itself or that the
 library lists, so a page can never point the engine at an arbitrary path.
@@ -234,23 +237,25 @@ class Review:
         result = self.run("comment", "delete", str(project), comment_id)
         return self._describe(source, project, result["status"], version)
 
-    def guidance(self) -> dict:
-        """The standing instructions sent with every AI pass, and the built-in default."""
-        result = self.run("guidance", "show")
+    def guidance(self, mode: str = "review") -> dict:
+        """The standing instructions for one kind of AI pass, and the built-in default."""
+        result = self.run("guidance", "--mode", _mode(mode), "show")
         return {key: result[key] for key in ("guidance", "is_default", "default")}
 
-    def set_guidance(self, text: str) -> dict:
-        result = self.run("guidance", "set", f"--text={text}") if text.strip() else self.run("guidance", "reset")
+    def set_guidance(self, text: str, mode: str = "review") -> dict:
+        change = ("set", f"--text={text}") if text.strip() else ("reset",)
+        result = self.run("guidance", "--mode", _mode(mode), *change)
         return {key: result[key] for key in ("guidance", "is_default", "default")}
 
     def revise(self, source_id: str, version: int) -> dict:
         """Start an AI pass in the background; the page polls :meth:`job`."""
         if self.engine is None:
             raise ImportFailure("The bass transcriber was not found next to the player.")
-        project = self.project_of(self.source(source_id))
+        source = self.source(source_id)
+        project = self.project_of(source)
         if project is None:
             raise ImportFailure("Add a comment first.")
-        return self._start(project, version, "revise", str(project), "--version", str(version))
+        return self._start(project, version, "revise", str(project), "--version", str(version), source=source)
 
     def cancel(self, source_id: str) -> dict:
         """Stop the running pass. It saves nothing and the song stays as it is."""
@@ -258,6 +263,66 @@ class Review:
         if project is not None and has_session(project):
             self.run("cancel", str(project))
         return self.job(source_id)
+
+    # AI Overhaul
+
+    def overhaul_plan(self, source_id: str) -> dict:
+        """Everything to show before an overhaul starts. Creates nothing."""
+        state = self.status(source_id)
+        if not state["available"]:
+            return state
+        source = self.source(source_id)
+        project = self.project_of(source)
+        session = state["session"] or {}
+        versions = session.get("versions") or [{"number": 1, "summary": ""}]
+        past = [v for v in versions if v.get("mode") == "overhaul" and v.get("usage", {}).get("duration_ms")]
+        return {**state, "title": source.title, "inputs": self.run("overhaul", "inputs", str(project or source.path))["inputs"],
+                "versions": versions, "runner": "Claude Code",
+                "last_minutes": round(past[-1]["usage"]["duration_ms"] / 60000, 1) if past else None,
+                "prepared": self._prepared(project)}
+
+    def overhaul(self, source_id: str, version: int, request: str) -> dict:
+        """Start a whole-song pass in the background."""
+        if self.engine is None:
+            raise ImportFailure("The bass transcriber was not found next to the player.")
+        source = self.source(source_id)
+        project = self._native(source)
+        return self._start(project, version, "overhaul", "run", str(project), "--version", str(version),
+                           f"--request={request}", source=source)
+
+    def prepare_overhaul(self, source_id: str, version: int, request: str, video: str) -> dict:
+        """Write a folder with the score, the recording and a prompt for an agent in another app."""
+        project = self._native(self.source(source_id))
+        arguments = ["--video", video.strip().strip('"')] if video.strip() else []
+        result = self.run("overhaul", "prepare", str(project), "--version", str(version), f"--request={request}", *arguments)
+        return {"folder": result["folder"], "name": Path(result["folder"]).name}
+
+    def publish_overhaul(self, source_id: str, name: str) -> dict:
+        """Read an edited folder back. It is named, so a page cannot point at another place."""
+        project = self.project_of(self.source(source_id))
+        if project is None or name not in [folder["name"] for folder in self._prepared(project)]:
+            raise ImportFailure("This prepared folder no longer exists.")
+        return self.run("overhaul", "publish", str(session_dir(project) / "trials" / name))["result"]
+
+    def running(self) -> list[dict]:
+        """Passes since the player started, for the library view; newest first."""
+        with self.lock:
+            jobs = [{key: job[key] for key in ("id", "source", "title", "mode", "state", "messages", "result", "error", "started")
+                     if key in job} for job in self.jobs.values()]
+        return sorted(jobs, key=lambda job: job["started"], reverse=True)
+
+    def _native(self, source: Source) -> Path:
+        project = self.editable(source)
+        if project.suffix.lower() != ".basstab":
+            raise ImportFailure("This song's old review could not be converted, so it cannot be overhauled.")
+        return project
+
+    @staticmethod
+    def _prepared(project: Path | None) -> list[dict]:
+        if project is None:
+            return []
+        folders = sorted(session_dir(project).glob("trials/overhaul-*/trial.json"), reverse=True)
+        return [{"name": file.parent.name, "folder": str(file.parent)} for file in folders[:5]]
 
     def open_version(self, source_id: str, number: int) -> dict:
         """Prepare one version of a song for playback."""
@@ -310,13 +375,13 @@ class Review:
 
     # Background passes
 
-    def _start(self, project: Path, version: int, *command: str) -> dict:
+    def _start(self, project: Path, version: int, *command: str, source: Source) -> dict:
         key = str(project)
         with self.lock:
             if self._job(project)["state"] == "running":
                 raise ImportFailure("An AI pass is already running for this song.")
             job = {"id": uuid.uuid4().hex, "state": "running", "messages": ["Starting"], "started": time.time(),
-                   "version": version, "mode": command[0]}
+                   "version": version, "mode": command[0], "source": source.id, "title": source.title}
             self.jobs[key] = job
         threading.Thread(target=self._work, args=(job, [*self.engine, *command]), name="review-pass", daemon=True).start()
         return dict(job)
@@ -376,6 +441,12 @@ class Review:
             # What the first edit will do, so that the page can say so beforehand.
             "copies_on_edit": project is None or (link is None and project.suffix.lower() == ".song"),
         }
+
+
+def _mode(mode: str) -> str:
+    if mode not in ("review", "overhaul"):
+        raise ImportFailure("Unknown kind of instructions.")
+    return mode
 
 
 def _parse(line: str) -> dict | None:

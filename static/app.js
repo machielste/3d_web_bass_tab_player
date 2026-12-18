@@ -9,6 +9,7 @@ import { resolutionMode } from './render-resolution.js';
 import { ReviewPanel } from './review.js';
 
 const HUD_INTERVAL_MS = 100;
+const CHECK_LEAD = 3;  // Seconds of run-up before a place worth checking.
 const audio = $('audio');
 // `request` numbers each attempt to open a song; a newer attempt or leaving
 // the player abandons the older ones.
@@ -25,10 +26,13 @@ const renderLoop = new RenderLoop({
   isVisible: () => highway && !document.hidden && !$('playback').hidden
 });
 const review = new ReviewPanel({ audio, highway: () => highway, switchChart, seek: seekTo, play, message });
-const library = new SongLibrary(song => openSong(`Opening ${song.title}…`, 'Could not open this song.', async current => {
-  const { job } = await api('play', { id: song.id });
-  return waitJob(job, current);
-}));
+const library = new SongLibrary(async (song, seconds) => {
+  await openSong(`Opening ${song.title}…`, 'Could not open this song.', async current => {
+    const { job } = await api('play', { id: song.id });
+    return waitJob(job, current);
+  });
+  if (seconds !== undefined && chart?.source === song.id) seekTo(Math.max(0, seconds - CHECK_LEAD));
+});
 
 function message(text = '', error = false) {
   $('message').textContent = text;

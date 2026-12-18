@@ -224,6 +224,28 @@ creates nothing.
 
 Library scans skip `.review` folders and personal copies.
 
+### AI Overhaul
+
+**AI Overhaul…**, below **Play song** in the library, goes over a whole song without
+comments and adds a new version. Choose the version to start from and, if you like,
+say what to pay attention to. The dialog lists what is sent to Claude and what stays
+on this computer before anything starts. Claude reads the notes and numbers
+measured from the recording. It can neither hear nor watch, so check the result by
+playing it.
+
+The pass runs in the background. Close the dialog and play something else; a line at
+the top of the library shows its progress and result. Each song has at most one pass
+at a time, and **Cancel** stops it. A pass that fails, is cancelled or finds nothing to
+change leaves your versions as they were. Afterwards the dialog and the Review panel
+show what changed and **Worth checking by ear**: the places Claude was unsure about,
+which you can click to hear. Comment on the result as on any other version. Notes you
+asked for in comments are never changed by an overhaul.
+
+**Standing instructions for every overhaul** are separate from the instructions for
+comment passes. **Use another agent that can hear or watch** writes a folder with the
+score, the recording and instructions instead. Nothing is sent; give the folder to
+the agent yourself, and choose **Read the result** when it has edited `score.txt`.
+
 Requirements:
 
 - The transcriber project beside this one (`..\transcriber_v3`) with its `.venv`.
@@ -238,7 +260,7 @@ Requirements:
 - Files opened through **Open song** are played only. Add their folder to the
   library to review them.
 
-Privacy: spoken comments are recognised by the browser's speech service, which
+Privacy: nothing is sent while you play, search, import or make a copy. Spoken comments are recognised by the browser's speech service, which
 is online in Chrome and Edge. During a pass, the comment text, the surrounding
 notes and numbers measured from the bass stem are sent to Anthropic through
 Claude Code. Audio files are never uploaded. The transcriber README describes
@@ -260,6 +282,7 @@ the engine, the edit rules and the session files.
   - `library.js` with `song-row.js`, `song-preview.js`, `song-folders.js`,
     `virtual-list.js`, `api.js` (library view)
   - `review.js` (comments, speech input, versions and change highlights)
+  - `overhaul.js` (whole-song passes and the background job line)
   - `render-loop.js`, `playback-clock.js`, `render-resolution.js`,
     `render-stats.js`, `frame-diagnostics.js` (frame pacing and diagnostics)
 - `tests/` — Python (`unittest`) and JavaScript (`node --test`) suites.

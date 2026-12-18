@@ -292,7 +292,7 @@ class Library:
         if row is None:
             return None
         metadata = json.loads(row["metadata"])
-        return Source(Path(row["path"]), metadata["selector"], {key: metadata.get(key) for key in ("album", "year")})
+        return Source(Path(row["path"]), metadata["selector"], {key: metadata.get(key) for key in ("title", "album", "year")})
 
     def source(self, song_id: str) -> dict:
         """A song's catalog row, verified against the file as it is now. A song

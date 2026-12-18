@@ -39,7 +39,11 @@ class Source:
 
     path: Path
     selector: str = ""
-    details: dict = field(default_factory=dict, compare=False)  # Album, year and such.
+    details: dict = field(default_factory=dict, compare=False)  # Title, album and year.
+
+    @property
+    def title(self) -> str:
+        return self.details.get("title") or self.path.stem
 
     @property
     def id(self) -> str:

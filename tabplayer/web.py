@@ -24,6 +24,7 @@ MAX_UPLOAD = 1024 * 1024 * 1024
 MAX_FAVORITES_UPLOAD = 16 * 1024 * 1024
 MAX_JSON_BODY = 8192
 MAX_REVIEW_BODY = 32 * 1024
+REVIEW_PAGES = ("/api/review/status", "/api/review/job", "/api/review/jobs", "/api/review/guidance", "/api/review/overhaul")
 PICKER_TIMEOUT = 180
 CONTENT_TYPES = {".js": "text/javascript", ".flac": "audio/flac", ".wav": "audio/wav"}
 THREE = RESOURCE_ROOT / "node_modules/three"
@@ -208,7 +209,14 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/review/original":
             return self.json(review.resolve_change(song, str(body.get("choice", ""))))
         if path == "/api/review/guidance":
-            return self.json(review.set_guidance(str(body.get("text", ""))))
+            return self.json(review.set_guidance(str(body.get("text", "")), str(body.get("mode", "review"))))
+        request = str(body.get("request", ""))
+        if path == "/api/review/overhaul/start":
+            return self.json(review.overhaul(song, version, request))
+        if path == "/api/review/overhaul/prepare":
+            return self.json(review.prepare_overhaul(song, version, request, str(body.get("video", ""))))
+        if path == "/api/review/overhaul/publish":
+            return self.json(review.publish_overhaul(song, str(body.get("name", ""))))
         return self.json({"error": "Not found"}, 404)
 
     def json_body(self, length: int, limit: int = MAX_JSON_BODY) -> dict:
@@ -263,7 +271,7 @@ class Handler(BaseHTTPRequestHandler):
             return self.json({"app": "tab-player", "version": VERSION})
         if path.startswith("/api/library/"):
             return self.library_get(path, parse_qs(parts.query))
-        if path in ("/api/review/status", "/api/review/job", "/api/review/guidance"):
+        if path in REVIEW_PAGES:
             return self.review_get(path, parse_qs(parts.query))
         if path == "/api/review/export":
             return self.export(parse_qs(parts.query))
@@ -283,7 +291,11 @@ class Handler(BaseHTTPRequestHandler):
         review, song = self.server.review, query.get("song", [""])[0]
         try:
             if path.endswith("guidance"):
-                return self.json(review.guidance())
+                return self.json(review.guidance(query.get("mode", ["review"])[0]))
+            if path.endswith("jobs"):
+                return self.json({"jobs": review.running()})
+            if path.endswith("overhaul"):
+                return self.json(review.overhaul_plan(song))
             if path.endswith("job"):
                 return self.json(review.job(song))
             return self.json(review.status(song, int(query.get("version", ["1"])[0])))

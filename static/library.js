@@ -1,5 +1,6 @@
 import { api, upload } from './api.js';
 import { $, node, fileName } from './dom.js';
+import { Overhaul } from './overhaul.js';
 import { SongFolders } from './song-folders.js';
 import { SongPreview } from './song-preview.js';
 import { cover, createRow, updateRow } from './song-row.js';
@@ -40,6 +41,8 @@ export class SongLibrary {
       onRemoved: async () => { this.clearSelection(); await this.refresh(); this.pollStatus(); },
       onError: message => this.notice(message, true)
     });
+    this.overhaul = new Overhaul({ play: (song, seconds) => { this.stopPreview(); this.onPlay(song, seconds); } });
+    this.overhaul.findSong = id => [...this.pages.values()].flat().find(song => song?.id === id);
     this.listen();
     this.refresh(); this.pollStatus();
   }
@@ -73,6 +76,7 @@ export class SongLibrary {
       if (this.selected) this.preview.play(this.selected, this.preview.selection, true);
     });
     $('play-selected').addEventListener('click', () => this.playSelected());
+    $('overhaul-selected').addEventListener('click', () => { if (playable(this.selected)) { this.stopPreview(); this.overhaul.open(this.selected); } });
   }
 
   // A column header click: a new column sorts ascending, the same one reverses.
@@ -140,7 +144,7 @@ export class SongLibrary {
     $('selected-file').textContent = fileName(song.path);
     $('selected-file').title = song.path || '';
     $('song-detail').hidden = false; $('no-selection').hidden = true;
-    $('play-selected').disabled = !playable(song);
+    $('play-selected').disabled = $('overhaul-selected').disabled = !playable(song);
     $('preview-replay').disabled = !playable(song);
     this.previewMessage(!playable(song) ? 'File unavailable. Check its folder.' : this.preview.enabled ? 'Preview ready' : 'Previews off');
   }

@@ -401,8 +401,16 @@ export class ReviewPanel {
     const unanswered = job?.state === 'done' && job.result?.state === 'no_changes' ? job.result.replies ?? [] : [];
     const changes = version?.changes ?? [];
     const replies = [...(version?.replies ?? []), ...unanswered];
-    const ownFixes = version?.own_fixes ?? [];
+    const ownFixes = version?.own_fixes ?? [], unsure = version?.uncertain ?? [];
     $('review-result').hidden = !changes.length && !replies.length;
+    $('review-unsure').hidden = !unsure.length;
+    $('review-unsure-list').replaceChildren(...unsure.map(item => {
+      const row = element('li'), time = element('button', 'review-time', formatTime(item.time));
+      time.type = 'button'; time.title = 'Listen from just before this';
+      time.addEventListener('click', () => this.host.seek(Math.max(0, item.time - COMMENT_LEAD)));
+      row.append(time, element('span', 'review-text', item.note));
+      return row;
+    }));
     const own = changes.filter(change => change.origin === 'own').length;
     $('review-summary').replaceChildren();
     if (version && version.number > 1) {

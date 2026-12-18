@@ -116,6 +116,45 @@ class EngineTests(unittest.TestCase):
         self.assertEqual([{k: v for k, v in note.items() if k != "id"} for note in exported["notes"]],
                          [{k: v for k, v in note.items() if k != "id"} for note in second["notes"]])
 
+    def overhaul(self, source_id, version, answer):
+        (self.base / "answer.json").write_text(json.dumps(answer))
+        self.review.overhaul(source_id, version, "Check the ending")
+        deadline = time.monotonic() + 60
+        while (job := self.review.job(source_id))["state"] == "running" and time.monotonic() < deadline:
+            time.sleep(.05)
+        return job
+
+    def test_an_overhaul_then_a_comment_on_its_result(self):
+        source = make_basstab(self.base / "Stay.basstab")
+        song = self.review.register(Source(source, details={"title": "Stay"}))
+        original = self.review.open_version(song, 1)
+        answer = {"summary": "Muted the pickup", "report": [{"where": "bar 1", "what": "A ghost note"}],
+                  "uncertain": [{"time": "0:01.0", "note": "Listen here"}], "media": "the score", "missing": "sound",
+                  "lines": ["b1 | 1@E:5/0.5[SX]#n1 2@D:7/0.5[P]#n3 3@A:5/1>9#n5 4@A:9/1#n6"]}
+        job = self.overhaul(song, 1, answer)
+        self.assertEqual((job["state"], job["result"]["version"], job["title"]), ("done", 2, "Stay"), job)
+        prompt = (self.base / "prompt.txt").read_text(encoding="utf-8")
+        self.assertIn("> Check the ending", prompt)
+        second = self.review.open_version(song, 2)
+        self.assertEqual(second["notes"][0]["techniques"], ["slap", "ghost"])
+        self.assertEqual(second["notes"][0]["time"], original["notes"][0]["time"])
+        third = self.ask(song, 2, 1.2, "slide to the tenth", {"op": "change", "note": "n5", "slide_to": 10})
+        self.assertEqual(next(n for n in third["notes"] if n["id"] == "n5")["slide_to"], 10)
+        self.assertEqual(third["notes"][0], second["notes"][0])  # The overhaul's work survives.
+        versions = self.review.status(song, 3)["session"]["versions"]
+        self.assertEqual([(v["number"], v["parent"], v["mode"]) for v in versions[1:]], [(2, 1, "overhaul"), (3, 2, "review")])
+        self.assertEqual(versions[1]["uncertain"], [{"time": 1.0, "note": "Listen here"}])
+
+        # Nothing to change, an answer that makes no sense, and a runner that cannot start.
+        self.assertIsNone(self.overhaul(song, 3, {**answer, "lines": []})["result"]["version"])
+        bad = self.overhaul(song, 3, {**answer, "lines": ["I am", "not sure", "what to do"]})
+        self.assertEqual(bad["state"], "failed")
+        self.assertIn("could not be read", bad["error"])
+        with patch.dict(os.environ, {"BASS_REVIEW_CLAUDE": str(self.base / "nothing here")}):
+            self.assertEqual(self.overhaul(song, 3, answer)["state"], "failed")
+        self.assertEqual(len(self.review.status(song)["session"]["versions"]), 3)
+        self.assertEqual(self.review.open_version(song, 2), second)
+
     def test_an_authored_chart_is_copied_exactly(self):
         chart = {"title": "Authored", "artist": "Band", "format": "Rocksmith 2014", "arrangement": "Bass",
                  "strings": ["E", "A", "D", "G"], "tuning": [28, 33, 38, 43], "duration": 1.0, "audio_file": "audio.wav",
