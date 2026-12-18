@@ -132,7 +132,7 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self.json({"error": "The library request failed." if in_library else
                        "The review request failed." if parts.path.startswith("/api/review/") else
-                       "This file could not be opened by the prototype. Try another .song or _p.psarc file."}, 422)
+                       "This file could not be opened by the prototype. Try another .basstab, .song or _p.psarc file."}, 422)
 
     def open_upload(self, name: str) -> dict:
         """Prepare a song file sent by the browser's file picker."""

@@ -22,6 +22,7 @@ To update, stop the player and extract the new ZIP into a separate folder.
 Copy your .data and, optionally, .cache folders into that new folder to keep
 your catalog and prepared audio. Saved song paths still need to exist.
 
-Supported files: ToneLib .song and Windows Rocksmith 2014 _p.psarc with bass.
+Supported files: BassTab .basstab (through Open song), ToneLib .song and
+Windows Rocksmith 2014 _p.psarc with bass.
 This is a proof of concept; some chart formats and techniques are unsupported.
 See THIRD_PARTY.md and licenses for bundled component notices.

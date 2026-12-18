@@ -6,8 +6,8 @@ with the standard Windows file picker; its backing audio starts automatically.
 ## Run
 
 Double-click **Start Player.cmd**. It opens the player in your default browser.
-Choose **Open song**, then select a ToneLib `.song` or Windows Rocksmith 2014
-`_p.psarc` file. The bass arrangement is selected automatically.
+Choose **Open song**, then select a ToneLib `.song`, Windows Rocksmith 2014
+`_p.psarc` or BassTab `.basstab` file. The bass arrangement is selected automatically.
 
 The launcher requires [uv](https://docs.astral.sh/uv/) and Node.js/npm, already
 available on the development machine. The first launch downloads dependencies
@@ -95,6 +95,13 @@ uv run --locked --group build python scripts/build_portable.py
   or Ogg backing audio. Bar-level tempos, time signatures and tied durations are
   retained. General ToneLib compatibility is not yet claimed: second voices,
   repeats, dotted notes, tuplets and audio alignment edits are outside this POC.
+- BassTab `.basstab` projects from the bass transcriber, schema version 1: a ZIP
+  with four- or five-string notes in seconds and the original FLAC. They show the
+  same techniques as Rocksmith songs and play without the transcriber. Open them
+  with **Open song** or `--file`; the library does not list them yet, and they have
+  no Review panel yet. The format is described in the transcriber's
+  `docs/basstab-format.md`. `tests/fixtures/basstab_contract.json` is the same
+  file in both repositories.
 - Windows Rocksmith 2014 archives with a bass arrangement. The full authored
   difficulty is chosen per phrase. Slap (S), pop (P), ghost/dead notes (×),
   harmonics (H), pinch harmonics (PH) and palm mute (PM) are displayed, including
@@ -217,8 +224,8 @@ the engine, the edit rules and the session files.
 
 - `server.py` — entry point; everything else lives in the `tabplayer/` package:
   - `app.py` (startup), `web.py` (HTTP API and file serving), `paths.py`
-  - `chart.py` (the normalized chart), `tonelib.py`, `psarc.py`, `sng.py`,
-    `rocksmith.py` (importers), `charts.py` (prepared-song cache)
+  - `chart.py` (the normalized chart), `basstab.py`, `tonelib.py`, `psarc.py`,
+    `sng.py`, `rocksmith.py` (importers), `charts.py` (prepared-song cache)
   - `catalog.py` (library database and search), `scanner.py` (folder
     indexing), `favorites.py` (favorites import), `media.py` (previews and
     play jobs), `review.py` (bridge to the transcriber's review engine)

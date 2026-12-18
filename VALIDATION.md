@@ -1,5 +1,32 @@
 # Validation
 
+## BassTab playback — 2026-12-18
+
+A real 7:53 transcription with 1,022 notes was exported to `.basstab` and opened
+beside its ToneLib version. The prepared chart has every note on the expected
+string and fret, at the time computed separately from the draft's detected beats
+(no difference at microsecond precision). The served FLAC is identical to the
+source file, byte for byte.
+
+| Against | `.basstab` | ToneLib `.song` |
+| --- | ---: | ---: |
+| Onsets heard by the transcription model, RMS | 14.5 ms | 16.2 ms |
+| Attacks measured in the bass stem, spread (RMS) | 17.5 ms | 19.0 ms |
+| The same, for the 131 notes where the two differ by more than 12 ms | 16.0 ms | 20.1 ms |
+
+The two versions differ by 6.2 ms (median), 17.0 ms (95th percentile) and at most
+38.0 ms, at 2:09.8. The stem figures cover the 670 notes with a clear attack. They
+describe this one song, and they measure data, not what a screen shows or how the
+song feels to play.
+
+In the WebGL view, with a separate library and cache, a generated technique demo
+showed ghost notes, slap, pop, slapped and popped ghosts, pitched and unpitched
+slides, a slide to an open string, two-string chords with separate techniques and
+a sustain across a bar line. Opening through the file picker, pause, resume,
+seeking into slides and near the end, and restart worked. The ToneLib version of
+the same song and a Rocksmith song (`1979_p.psarc`) still played. No browser
+console messages. Listening and playing along are left to a person.
+
 ## Rocksmith techniques — 2026-11-01
 
 Passed 26 Python tests and 47 JavaScript tests. Encrypted synthetic SNGs cover

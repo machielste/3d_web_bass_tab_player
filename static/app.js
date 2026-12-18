@@ -147,7 +147,7 @@ async function showSong(song, autoplay = true, current = () => true) {
   $('eyebrow').textContent = 'BASS';
   $('subtitle').textContent = chart.artist || '';
   $('song-source').textContent = `${chart.format} · ${chart.strings.length}-string bass`;
-  $('note-techniques').hidden = chart.format !== 'Rocksmith 2014';
+  $('note-techniques').hidden = chart.format === 'ToneLib';  // ToneLib scores carry no techniques.
   $('legend').replaceChildren(...chart.strings.map((name, i) => {
     const element = document.createElement('span');
     const dot = document.createElement('i'); dot.style.setProperty('--string', highway.colors[i]);

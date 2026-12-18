@@ -9,6 +9,7 @@ import tempfile
 import threading
 from pathlib import Path
 
+from .basstab import read_basstab
 from .chart import CHART_VERSION, ImportFailure
 from .media import trim_cache
 from .paths import STATE_ROOT
@@ -18,8 +19,8 @@ from .tonelib import read_tonelib
 CACHE = STATE_ROOT / ".cache/songs"
 CACHE_BUDGET = 4 * 1024 ** 3
 CACHE_VERSION = f"tab-player-chart-v{CHART_VERSION}\0".encode("ascii")
-SONG_SUFFIXES = (".song", ".psarc")
-UNSUPPORTED = "Choose a ToneLib .song or Windows Rocksmith .psarc file."
+SONG_SUFFIXES = (".basstab", ".song", ".psarc")
+UNSUPPORTED = "Choose a BassTab .basstab, ToneLib .song or Windows Rocksmith .psarc file."
 IMPORT_LOCK = threading.Lock()
 
 
@@ -46,6 +47,16 @@ def cached_chart(folder: Path) -> dict | None:
     return chart
 
 
+def read_song(path: Path, suffix: str, staging: Path, arrangement: str | None) -> dict:
+    if suffix == ".basstab":
+        return read_basstab(path, staging)
+    if suffix == ".song":
+        return read_tonelib(path, staging)
+    if suffix == ".psarc":
+        return read_rocksmith(path, staging, arrangement)
+    raise ImportFailure(UNSUPPORTED)
+
+
 def prepare(path: Path, original_name: str | None = None, *, arrangement: str | None = None) -> dict:
     """Import a song file into the cache, or return its existing chart."""
     name = original_name or path.name
@@ -61,7 +72,7 @@ def prepare(path: Path, original_name: str | None = None, *, arrangement: str | 
             return chart
         with tempfile.TemporaryDirectory(prefix="preparing-", dir=CACHE) as working:
             staging = Path(working)
-            chart = read_tonelib(path, staging) if suffix == ".song" else read_rocksmith(path, staging, arrangement)
+            chart = read_song(path, suffix, staging, arrangement)
             chart.update(id=key, filename=name, audio_url=f"/songs/{key}/{chart['audio_file']}")
             (staging / "chart.json").write_text(json.dumps(chart, ensure_ascii=False), encoding="utf-8")
             destination.mkdir(exist_ok=True)

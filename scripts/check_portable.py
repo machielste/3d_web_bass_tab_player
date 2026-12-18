@@ -105,7 +105,7 @@ def check_portable(archive: Path, destination: Path, static_names: list[str]):
         for name in package.namelist():
             parts = Path(name).parts
             require(not ({".data", ".cache", ".venv", ".git"} & set(parts)), f"Personal/development state in ZIP: {name}")
-            require(Path(name).suffix.lower() not in (".song", ".psarc"), f"Song archive in ZIP: {name}")
+            require(Path(name).suffix.lower() not in (".basstab", ".song", ".psarc"), f"Song archive in ZIP: {name}")
         package.extractall(destination / "Folder with spaces")
     bundle = destination / "Folder with spaces/TabPlayer"
     working = destination / "Unrelated working directory"

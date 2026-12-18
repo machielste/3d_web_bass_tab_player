@@ -1,0 +1,262 @@
+"""Native .basstab import: the shared format contract, the real server path and the transcriber's own output."""
+import base64
+import copy
+import http.client
+import json
+import os
+import subprocess
+import tempfile
+import threading
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import patch
+
+from tabplayer import basstab, charts
+from tabplayer.basstab import read_basstab
+from tabplayer.chart import CHART_VERSION, ImportFailure
+from tabplayer.media import MediaJobs
+from tabplayer.review import Review, find_engine
+from tabplayer.web import LocalServer
+from test_importers import make_song
+
+FIXTURE = Path(__file__).parent / "fixtures/basstab_contract.json"
+CONTRACT = json.loads(FIXTURE.read_text(encoding="utf-8"))
+FLAC = base64.b64decode(CONTRACT["flac_base64"])
+TRANSCRIBER = Path(__file__).resolve().parents[2] / "transcriber_v3"
+
+
+def make_basstab(path, case=None, audio=FLAC):
+    """The contract's base project with one case's changes."""
+    case = case or {}
+    documents = {"manifest": {**copy.deepcopy(CONTRACT["manifest"]), **case.get("manifest", {})},
+                 "score": copy.deepcopy(case.get("score", CONTRACT["score"]))}
+    for keys, value in case.get("set", []):
+        target = documents
+        for key in keys[:-1]:
+            target = target[key]
+        target[keys[-1]] = value
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps(documents["manifest"]))
+        archive.writestr("score.json", json.dumps(documents["score"]))
+        archive.writestr("audio/original.flac", audio)
+    return path
+
+
+class ReaderTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        self.source = self.folder / "song.basstab"
+
+    def refuse(self, message):
+        destination = self.folder / "out"
+        destination.mkdir(exist_ok=True)
+        with self.assertRaisesRegex(ImportFailure, message):
+            read_basstab(self.source, destination)
+
+    def test_contract_projects_become_charts(self):
+        for case in CONTRACT["valid"]:
+            with self.subTest(case["name"]):
+                chart = read_basstab(make_basstab(self.source, case), self.folder)
+                self.assertEqual({key: chart[key] for key in case["expected"]}, case["expected"])
+                self.assertEqual((chart["format"], chart["title"], chart["artist"], chart["arrangement"]),
+                                 ("BassTab", "Contract", "Nobody", "Bass"))
+                self.assertEqual(chart["chart_version"], CHART_VERSION)
+                self.assertEqual((self.folder / chart["audio_file"]).read_bytes(), FLAC)
+
+    def test_contract_violations_are_refused(self):
+        for case in CONTRACT["invalid"]:
+            with self.subTest(case["name"]):
+                make_basstab(self.source, case)
+                self.refuse(case["about"])
+
+    def test_damaged_archives_are_refused(self):
+        good = make_basstab(self.source).read_bytes()
+        flipped = bytearray(good)
+        flipped[flipped.index(b'"notes"') + 2] ^= 1
+        for data in (good[:-40], b"not a project", bytes(flipped)):
+            self.source.write_bytes(data)
+            self.refuse("damaged")
+        with zipfile.ZipFile(self.source, "w") as archive:
+            archive.writestr("manifest.json", json.dumps(CONTRACT["manifest"]))
+        self.refuse("score.json is missing")
+        with zipfile.ZipFile(make_basstab(self.source), "a") as archive, self.assertWarns(UserWarning):
+            archive.writestr("score.json", "{}")
+        self.refuse("more than once")
+
+    def test_malformed_and_oversized_scores_are_refused(self):
+        for score in ("{", "[]", '{"beats": [], "notes": [{"id": "a", "time": NaN}]}', "[" * 200000):
+            with self.subTest(score[:20]), zipfile.ZipFile(self.source, "w") as archive:
+                archive.writestr("manifest.json", json.dumps(CONTRACT["manifest"]))
+                archive.writestr("score.json", score)
+                archive.writestr("audio/original.flac", FLAC)
+            self.refuse("score.json|time")
+        make_basstab(self.source)
+        with patch.object(basstab, "SCORE_LIMIT", 100):
+            self.refuse("score.json in this BassTab file is too large")
+
+    def test_other_entries_are_never_extracted(self):
+        make_basstab(self.source)
+        with zipfile.ZipFile(self.source, "a") as archive:
+            archive.writestr("../escaped.txt", "x")
+            archive.writestr("stem.flac", FLAC)
+        destination = self.folder / "inner" / "out"
+        destination.mkdir(parents=True)
+        read_basstab(self.source, destination)
+        self.assertEqual([path.name for path in destination.iterdir()], ["audio.flac"])
+        self.assertEqual([path.name for path in destination.parent.iterdir()], ["out"])
+
+
+class PlaybackTests(unittest.TestCase):
+    """The paths a real file takes: the file picker, the cache and audio seeking."""
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.folder = Path(temp.name)
+        for target, value in ((charts, {"CACHE": self.folder / "songs"}),):
+            patcher = patch.multiple(target, **value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        patcher = patch("tabplayer.web.STATE_ROOT", self.folder)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.server = LocalServer(("127.0.0.1", 0), review=Review(charts.prepare))
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+        self.addCleanup(self.server.server_close)
+        self.addCleanup(self.server.shutdown)
+
+    def request(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=10)
+        self.addCleanup(connection.close)
+        connection.request(method, path, body, headers or {})
+        response = connection.getresponse()
+        return response, response.read()
+
+    def test_upload_playback_and_seeking(self):
+        source = make_basstab(self.folder / "Song.BASSTAB")
+        response, body = self.request("POST", "/api/open?name=Song.BASSTAB", source.read_bytes())
+        self.assertEqual(response.status, 200, body)
+        chart = json.loads(body)
+        self.assertEqual((chart["format"], chart["filename"]), ("BassTab", "Song.BASSTAB"))
+        self.assertEqual(json.loads(self.request("GET", f"/songs/{chart['id']}/chart.json")[1]), chart)
+        response, body = self.request("GET", chart["audio_url"], headers={"Range": "bytes=100-199"})
+        self.assertEqual((response.status, response.getheader("Content-Type"), body), (206, "audio/flac", FLAC[100:200]))
+        self.assertEqual(list((self.folder / ".cache/incoming").iterdir()), [])
+
+    def test_a_refused_upload_explains_itself_and_leaves_nothing(self):
+        source = make_basstab(self.folder / "bad.basstab", {"set": [[["score", "notes", 0, "fret"], 99]]})
+        response, body = self.request("POST", "/api/open?name=bad.basstab", source.read_bytes())
+        self.assertEqual(response.status, 422)
+        self.assertIn("note n1 fret", json.loads(body)["error"])
+        self.assertEqual(list((self.folder / "songs").iterdir()), [])
+        response, body = self.request("POST", "/api/open?name=song.gp5", b"x")
+        self.assertIn(".basstab", json.loads(body)["error"])
+
+    def test_the_prepared_chart_is_reused_and_evicted_audio_returns(self):
+        source = make_basstab(self.folder / "song.basstab")
+        chart = charts.prepare(source)
+        with patch.object(charts, "read_basstab", side_effect=AssertionError("The prepared chart must be reused")):
+            self.assertEqual(charts.prepare(source), chart)
+        audio = charts.CACHE / chart["id"] / chart["audio_file"]
+        audio.unlink()
+        self.assertEqual(charts.prepare(source), chart)
+        self.assertEqual(audio.read_bytes(), FLAC)
+
+    def test_each_format_reaches_its_own_reader(self):
+        make_song(self.folder / "old.song")
+        self.assertEqual(charts.prepare(self.folder / "old.song")["format"], "ToneLib")
+        (self.folder / "pack_p.psarc").write_bytes(b"pack")
+        with patch.object(charts, "read_rocksmith", side_effect=ImportFailure("reached Rocksmith")) as reader, \
+                self.assertRaisesRegex(ImportFailure, "reached Rocksmith"):
+            charts.prepare(self.folder / "pack_p.psarc", arrangement="bass2")
+        self.assertEqual(reader.call_args.args[2], "bass2")
+        with self.assertRaisesRegex(ImportFailure, "basstab"):
+            charts.prepare(self.folder / "song.txt")
+
+    def test_projects_have_no_review_panel_yet(self):
+        source = make_basstab(self.folder / "song.basstab")
+        chart = charts.prepare(source)
+        review = Review(charts.prepare, ["engine"])
+        review.register(chart["id"], source)
+        self.assertFalse(review.status(chart["id"])["available"])
+
+    def test_a_library_play_job_accepts_a_project(self):
+        source = make_basstab(self.folder / "song.basstab")
+
+        class Library:
+            def prepared(self, song, chart_id):
+                self.saved = chart_id
+
+        jobs = MediaJobs.__new__(MediaJobs)  # Without its worker thread.
+        jobs.library, jobs.prepare, jobs.on_play = Library(), charts.prepare, None
+        chart = jobs._play({"path": str(source), "prepared": None, "metadata": {"selector": ""}})
+        self.assertEqual(jobs.library.saved, chart["id"])
+
+
+@unittest.skipUnless((TRANSCRIBER / "tests").is_dir(), "the transcriber is not beside the player")
+class TranscriberTests(unittest.TestCase):
+    """What the transcriber really writes, produced in its own environment."""
+
+    def test_both_repositories_hold_the_same_contract(self):
+        other = TRANSCRIBER / "tests/fixtures/basstab_contract.json"
+        if not other.is_file():
+            self.skipTest("this transcriber checkout has no BassTab support")
+        self.assertEqual(json.loads(other.read_text(encoding="utf-8")), CONTRACT)
+
+    def test_an_exported_draft_lands_on_the_detected_beats(self):
+        engine = find_engine()
+        if engine is None or not (TRANSCRIBER / "src/bass_transcriber/export/basstab.py").is_file():
+            self.skipTest("the transcriber's environment is not installed")
+        # 4/4 with a pickup and uneven beats. The draft counts one lead-in bar
+        # before the first downbeat, so slot 32 is at 0.9 seconds.
+        beats = [0.9, 1.531, 2.208, 2.79, 3.447, 4.101, 4.702, 5.377, 5.96]
+        slots = [(28, 30), (32, 37), (41, 64), (64, 100), (100, 112)]
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            script = (
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "from bass_transcriber.export.fingering_json import write_fingering_json\n"
+                "from bass_transcriber.models import RhythmGrid\n"
+                "from bass_transcriber.tab import BEADG_STRINGS, FingeringTimeline, ResolvedTabNote\n"
+                "from bass_transcriber.cli import main\n"
+                "import soundfile\n"
+                "folder, beats, slots = Path(sys.argv[1]), *map(json.loads, sys.argv[2:])\n"
+                "soundfile.write(folder / 'take.flac', [0.0, 0.1] * 40000, 8000)\n"
+                "grid = RhythmGrid('test', 93.0, 4, beats[0], tuple(beats), 0.031, tuple(beats[::4]))\n"
+                "notes = tuple(ResolvedTabNote(30 + i, a, b, 4, 2 + i) for i, (a, b) in enumerate(slots))\n"
+                "write_fingering_json(folder / 'take.bass.fingering.json', FingeringTimeline(notes, ()),\n"
+                "    source=folder / 'gone.flac', title='Take', profile='balanced', strings=BEADG_STRINGS, rhythm=grid)\n"
+                "sys.exit(main(['export', 'basstab', str(folder / 'take.bass.fingering.json'),\n"
+                "    '--audio', str(folder / 'take.flac'), '--output', str(folder / 'Take.basstab')]))\n")
+            completed = subprocess.run([engine[0], "-c", script, str(folder), json.dumps(beats), json.dumps(slots)],
+                                       capture_output=True, text=True, timeout=120, env={**os.environ, "PYTHONUTF8": "1"})
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            original = (folder / "take.flac").read_bytes()
+            for leftover in ("take.flac", "take.bass.fingering.json"):
+                (folder / leftover).unlink()  # The project must stand on its own.
+            destination = folder / "out"
+            destination.mkdir()
+            chart = read_basstab(folder / "Take.basstab", destination)
+            self.assertEqual((destination / "audio.flac").read_bytes(), original)
+
+        def expected(slot):
+            position = slot / 8 - 4
+            if position < 0:
+                return beats[0] * slot / 32
+            whole = min(int(position), len(beats) - 2)
+            return beats[whole] + (position - whole) * (beats[whole + 1] - beats[whole])
+
+        self.assertEqual(len(chart["notes"]), len(slots))
+        for note, (start, end) in zip(chart["notes"], slots):
+            self.assertLess(abs(note["time"] - expected(start)), 1e-6)
+            self.assertLess(abs(note["end"] - expected(end)), 1e-6)
+        self.assertEqual([(n["string"], n["fret"]) for n in chart["notes"]], [(1, 2 + i) for i in range(5)])
+        self.assertEqual(chart["beats"], [{"time": time, "bar": i % 4 == 0} for i, time in enumerate(beats)])
+
+
+if __name__ == "__main__":
+    unittest.main()
