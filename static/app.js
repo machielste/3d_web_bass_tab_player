@@ -38,7 +38,8 @@ function message(text = '', error = false) {
 
 // Views and navigation
 
-const playerUrl = id => `?${new URLSearchParams({ song: id })}`;
+const playerUrl = song => `?${new URLSearchParams({ song: song.id,
+  ...(song.source ? { source: song.source, version: song.version ?? 1 } : {}) })}`;
 
 function setView(player) {
   resetPlaybackTiming(player ? 'player-view' : 'library-view');
@@ -49,7 +50,7 @@ function setView(player) {
   if (!player) { audio.pause(); history.replaceState({}, '', '/'); }
   else {
     if (chart) {
-      history.replaceState({}, '', playerUrl(chart.id));
+      history.replaceState({}, '', playerUrl(chart));
       document.title = `${chart.title} — Tab Player`;
     }
     highway?.resize();
@@ -124,7 +125,7 @@ async function openSong(opening, failure, load) {
   try {
     const loaded = await load(current);
     // A reviewed song continues at its latest version.
-    const song = loaded?.format === 'ToneLib' ? await review.preferred(loaded) : loaded;
+    const song = await review.preferred(loaded);
     if (!song || !current()) return;
     await showSong(song, true, current);
   } catch (error) {
@@ -154,7 +155,7 @@ async function showSong(song, autoplay = true, current = () => true) {
     element.append(dot, document.createTextNode(name)); return element;
   }));
   document.title = `${chart.title} — Tab Player`;
-  history.replaceState({}, '', playerUrl(chart.id));
+  history.replaceState({}, '', playerUrl(chart));
   audio.src = chart.audio_url;
   audio.load();
   $('seek').value = '0';
@@ -197,9 +198,16 @@ async function openFile() {
 }
 
 async function openPreloaded() {
-  const key = new URL(location.href).searchParams.get('song');
+  const { song: key, source, version } = Object.fromEntries(new URL(location.href).searchParams);
   if (!key || !/^[a-f0-9]{64}$/.test(key)) return;
   setView(true);
+  if (source) {
+    // Ask for the song itself, so that a reload also works after the server
+    // restarted or its prepared audio was cleaned up.
+    const result = await fetch('/api/review/open', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ song: source, version: Number(version) || 1 }) });
+    if (result.ok) { await showSong(await result.json(), false); return; }
+  }
   const response = await fetch(`/songs/${key}/chart.json`);
   if (!response.ok) throw new Error('The preloaded song is no longer available.');
   await showSong(await response.json(), false);

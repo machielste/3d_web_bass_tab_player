@@ -11,12 +11,14 @@ import time
 from pathlib import Path
 
 from .basstab import basstab_metadata
-from .paths import identity
+from .paths import canonical, identity
+from .projects import Link, sha256
 from .rocksmith import rocksmith_metadata
 from .tonelib import tonelib_metadata
 
 INDEX_VERSION = 3  # 2: release years, 3: tuning pitches
 READERS = {".basstab": basstab_metadata, ".song": tonelib_metadata, ".psarc": rocksmith_metadata}
+PERSONAL_ROOT = 0  # A root of our own, for edited songs whose original file is gone.
 EXCLUDED = {".git", ".cache", ".data", ".tools", ".venv", "node_modules", "$recycle.bin", "system volume information"}
 RESCAN_SECONDS = 300
 BATCH_FILES = 64
@@ -117,12 +119,13 @@ class Scanner:
             self.progress.update(scanning=True, checked=0, indexed=0, current="", error="")
         try:
             with self.library.connect() as db:
-                roots = list(db.execute("SELECT id,path FROM roots"))
+                roots = list(db.execute("SELECT id,path FROM roots WHERE id!=?", (PERSONAL_ROOT,)))
             processed = set()  # Overlapping roots index a shared file once.
             for root in roots:
                 self._scan_root(root, processed)
             if not self.closed.is_set():
                 self._prune()
+                self._list_personal()
         except Exception as error:
             with self.state_lock:
                 self.progress["error"] = str(error)
@@ -140,6 +143,68 @@ class Scanner:
             db.executemany("DELETE FROM song_search WHERE rowid=?", [(search_row(song_id),) for (song_id,) in songs])
             db.execute(f"DELETE FROM songs WHERE file {unlisted}")
             db.execute(f"DELETE FROM files WHERE id {unlisted}")
+
+    def _list_personal(self):
+        """Keep songs with a personal copy in the library when their own file is
+        gone. A file that only moved is recognised by its contents; otherwise
+        the copy is listed under the song's id, so it stays a favorite."""
+        links = self.library.projects.links() if self.library.projects is not None else {}
+        with self.library.connect() as db:
+            listed = {row[0] for row in db.execute(
+                "SELECT s.id FROM songs s WHERE EXISTS(SELECT 1 FROM root_files WHERE file=s.file AND root!=?)",
+                (PERSONAL_ROOT,))}
+            shown = {row[0] for row in db.execute("SELECT s.id FROM songs s JOIN root_files r ON r.file=s.file "
+                                                  "WHERE r.root=?", (PERSONAL_ROOT,))}
+        missing = {}
+        for song_id, link in links.items():
+            if song_id not in listed and not self._follow_moved_file(link, listed, links):
+                missing[song_id] = link
+        if missing.keys() == shown:
+            return
+        with self.library.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            gone = db.execute("SELECT file FROM root_files WHERE root=?", (PERSONAL_ROOT,)).fetchall()
+            for (file_id,) in gone:
+                for (song_id,) in db.execute("SELECT id FROM songs WHERE file=?", (file_id,)).fetchall():
+                    self._forget(db, song_id)
+            db.execute("DELETE FROM root_files WHERE root=?", (PERSONAL_ROOT,))
+            db.execute("INSERT OR IGNORE INTO roots(id,path) VALUES (?,?)",
+                       (PERSONAL_ROOT, canonical(self.library.projects.root)))
+            for song_id, link in missing.items():
+                path = canonical(link.project)
+                file_id, stat = identity(path), link.project.stat()
+                records = [dict(record, song_id=song_id) for record in basstab_metadata(link.project)]
+                self._replace(db, dict(id=file_id, path=path, size=stat.st_size, mtime=stat.st_mtime_ns,
+                                       name=link.project.stem), records, "")
+                db.execute("INSERT OR IGNORE INTO root_files(root,file,present) VALUES (?,?,1)", (PERSONAL_ROOT, file_id))
+            self.library.bump_revision(db)
+
+    def _follow_moved_file(self, link: Link, listed: set, links: dict) -> bool:
+        """Reattach a copy to the same file at a new place, with its favorite."""
+        with self.library.connect() as db:
+            rows = db.execute("SELECT s.id,f.path FROM songs s JOIN files f ON s.file=f.id WHERE f.size=? "
+                              "AND json_extract(s.metadata,'$.selector')=?", (link.data["size"], link.data["selector"])).fetchall()
+        for row in rows:
+            if row["id"] not in listed or row["id"] in links:
+                continue
+            try:
+                if sha256(Path(row["path"])) != link.data["sha256"]:
+                    continue
+                source = self.library.locate(row["id"])
+                self.library.projects.relink(link, source)
+            except OSError:
+                continue
+            with self.library.connect() as db:
+                if db.execute("DELETE FROM favorites WHERE song=?", (link.data["source"],)).rowcount:
+                    db.execute("INSERT OR IGNORE INTO favorites(song) VALUES (?)", (row["id"],))
+                self.library.bump_revision(db)
+            return True
+        return False
+
+    @staticmethod
+    def _forget(db, song_id: str):
+        db.execute("DELETE FROM song_search WHERE rowid=?", (search_row(song_id),))
+        db.execute("DELETE FROM songs WHERE id=?", (song_id,))
 
     def _scan_root(self, root, processed: set):
         """Reconcile one folder. The revision only moves when something
@@ -278,7 +343,10 @@ class Scanner:
             record = dict(record, selector=text(record["selector"]), title=text(record["title"]) or entry["name"],
                           artist=text(record["artist"]), album=text(record["album"]),
                           year=release_year(record.get("year")), pitches=record.get("pitches"))
-            song_id = identity(file_id + record["selector"])
+            song_id = record.pop("song_id", None) or identity(file_id + record["selector"])
+            if db.execute("SELECT 1 FROM songs s JOIN root_files r ON r.file=s.file WHERE s.id=? AND r.root=?",
+                          (song_id, PERSONAL_ROOT)).fetchone():
+                Scanner._forget(db, song_id)  # A personal copy stood in for this file.
             db.execute("INSERT INTO songs(id,file,title,artist,album,year,duration,tuning,format,title_sort,artist_sort,"
                        "tuning_sort,metadata) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
                        (song_id, file_id, record["title"], record["artist"], record["album"], record["year"], record["duration"],

@@ -71,6 +71,19 @@ def find_entry(archive: zipfile.ZipFile, name: str) -> zipfile.ZipInfo:
     return entries[0]
 
 
+def read_snapshot(path: Path, string_count: int) -> list[dict]:
+    """The notes of a review version, which the engine stores beside the project."""
+    if path.stat().st_size > SCORE_LIMIT:
+        raise ImportFailure("This version is too large.")
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError):
+        raise ImportFailure("This version is damaged.") from None
+    if not isinstance(document, dict):
+        raise ImportFailure("This version is damaged.")
+    return read_notes(document, string_count)
+
+
 def open_entry(archive: zipfile.ZipFile, name: str, limit: int):
     entry = find_entry(archive, name)
     if entry.file_size > limit:

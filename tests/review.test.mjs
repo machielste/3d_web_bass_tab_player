@@ -15,6 +15,14 @@ test('changed notes are found by time, lane and fret, with who made the change',
   assert.deepEqual([...changedNotes(notes, changes)], [[notes[1], 'requested'], [notes[2], 'own']]);
 });
 
+test('native notes are found by id, also when only a technique changed or a neighbour is identical', () => {
+  const notes = [{ id: 'n1', ...note(1, 0, 3) }, { id: 'n2', ...note(1, 0, 3) }, { id: 'n3', ...note(2, 0, 3) }];
+  const changes = [{ kind: 'technique', origin: 'requested', before: { id: 'n2' }, after: { id: 'n2', time: 1, lane: 0, fret: 3 } },
+    { kind: 'changed', origin: 'own', after: { id: 'n3', time: 99, lane: 2, fret: 9 } },
+    { kind: 'removed', origin: 'own', before: { id: 'n9' } }, { kind: 'added', after: { id: 'gone', time: 1, lane: 0, fret: 3 } }];
+  assert.deepEqual([...changedNotes(notes, changes)], [[notes[1], 'requested'], [notes[2], 'own']]);
+});
+
 test('changes from versions without origins count as requested', () => {
   const notes = [note(1, 0, 3)];
   assert.deepEqual([...changedNotes(notes, [{ kind: 'added', after: { time: 1, lane: 0, fret: 3 } }]).values()], ['requested']);

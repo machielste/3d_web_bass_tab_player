@@ -12,6 +12,9 @@ const SCAN_REFRESH_MS = 10000;
 const NAVIGATION_KEYS = ['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageDown', 'PageUp'];
 const SORT_NAMES = { title: 'song title', artist: 'artist', tuning: 'tuning', year: 'release year', duration: 'length' };
 
+// A song you edited still plays from your own copy when its file is out of reach.
+const playable = song => Boolean(song?.available || song?.personal);
+
 // The remembered column sort, e.g. "year:desc".
 function savedSort() {
   let saved = '';
@@ -132,18 +135,18 @@ export class SongLibrary {
     $('selected-album').textContent = song.album || '—';
     $('selected-year').textContent = song.year || '—';
     $('selected-duration').textContent = formatTime(song.duration);
-    $('selected-format').textContent = song.format || '—';
+    $('selected-format').textContent = (song.format || '—') + (song.personal ? ' · your copy' : '');
     $('selected-tuning').replaceChildren(...song.tuning.map(name => node('span', 'tuning-note', name)));
     $('selected-file').textContent = fileName(song.path);
     $('selected-file').title = song.path || '';
     $('song-detail').hidden = false; $('no-selection').hidden = true;
-    $('play-selected').disabled = !song.available;
-    $('preview-replay').disabled = !song.available;
-    this.previewMessage(!song.available ? 'File unavailable. Check its folder.' : this.preview.enabled ? 'Preview ready' : 'Previews off');
+    $('play-selected').disabled = !playable(song);
+    $('preview-replay').disabled = !playable(song);
+    this.previewMessage(!playable(song) ? 'File unavailable. Check its folder.' : this.preview.enabled ? 'Preview ready' : 'Previews off');
   }
 
   async playSelected() {
-    if (!this.selected?.available) return;
+    if (!playable(this.selected)) return;
     this.stopPreview();
     await this.onPlay(this.selected);
   }

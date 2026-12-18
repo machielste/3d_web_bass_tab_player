@@ -12,6 +12,7 @@ from . import charts
 from .catalog import Library
 from .media import MediaJobs, remove_leftovers
 from .paths import DECODER, STATE_ROOT
+from .projects import STAGING_PREFIX, Projects, Source
 from .review import Review, find_engine
 from .web import LocalServer
 
@@ -31,7 +32,8 @@ def main():
     parser.add_argument("--file", type=Path, help="Preload a song for development or testing")
     args = parser.parse_args()
     chart = charts.prepare(args.file) if args.file else None
-    song = f"?song={chart['id']}" if chart else ""
+    source = Source(args.file.resolve()) if args.file else None
+    song = f"?song={chart['id']}&source={source.id}" if chart else ""
     try:
         server = LocalServer(("127.0.0.1", args.port))
     except OSError:
@@ -46,11 +48,15 @@ def main():
     remove_leftovers(charts.CACHE, "preparing-*")
     remove_leftovers(STATE_ROOT / ".cache/incoming", "*")
     remove_leftovers(STATE_ROOT / ".cache/library", "preview-*", "*.tmp")
-    server.library = Library(STATE_ROOT / ".data/library.sqlite3", STATE_ROOT / ".cache/library")
-    server.review = Review(charts.prepare, find_engine())
-    if chart:
-        server.review.register(chart["id"], args.file)
-    server.jobs = MediaJobs(server.library, charts.prepare, charts.CACHE, DECODER, on_play=server.review.register)
+    remove_leftovers(charts.EXPORTS, "*")
+    projects = Projects(STATE_ROOT / ".data/projects")
+    remove_leftovers(projects.root, STAGING_PREFIX + "*")
+    server.library = Library(STATE_ROOT / ".data/library.sqlite3", STATE_ROOT / ".cache/library", projects)
+    server.review = Review(charts.prepare, find_engine(), prepare_version=charts.prepare_version,
+                           projects=projects, locate=server.library.locate)
+    if source:
+        server.review.register(source)
+    server.jobs = MediaJobs(server.library, charts.prepare, charts.CACHE, DECODER, on_play=server.review.opened)
     server.library.start()
     url = f"http://127.0.0.1:{server.server_port}/{song}"
     print(f"Tab Player: {url}", flush=True)

@@ -27,16 +27,23 @@ function element(tag, className, text) {
   return node;
 }
 
-// Chart notes a version changed, matched by time, lane and fret, mapped to who
-// made the change: "requested" (a comment asked for it) or "own" (Claude's fix).
+// Chart notes a version changed, mapped to who made the change: "requested" (a
+// comment asked for it) or "own" (Claude's fix). Native notes are found by id;
+// ToneLib versions have none, so those match by time, lane and fret.
 export function changedNotes(notes, changes) {
   const found = new Map();
+  const byId = new Map(notes.filter(note => note.id !== undefined).map(note => [note.id, note]));
   for (const change of changes) {
     const target = change.after;
     if (!target) continue;
+    const origin = change.origin === 'own' ? 'own' : 'requested';
+    if (byId.size) {
+      if (byId.has(target.id)) found.set(byId.get(target.id), origin);
+      continue;
+    }
     for (const note of notes) {
       if (note.string === target.lane && note.fret === target.fret && Math.abs(note.time - target.time) < TIME_TOLERANCE) {
-        found.set(note, change.origin === 'own' ? 'own' : 'requested');
+        found.set(note, origin);
         break;
       }
     }
@@ -76,11 +83,13 @@ export class ReviewPanel {
   // The chart to show for a song opened from the library: its latest review
   // version when there is one, so reviewing continues where it stopped.
   async preferred(chart) {
+    if (!chart?.source) return chart;
     try {
-      const state = await request(`status?song=${chart.id}`);
+      const state = await request(`status?song=${chart.source}`);
       const latest = state.session?.versions.at(-1)?.number ?? 1;
-      if (state.available && state.current === 1 && latest > 1) {
-        return await request('open', { song: chart.id, version: latest });
+      // A personal copy is played from itself, also when the original file changed.
+      if (state.available && (latest > 1 || state.personal)) {
+        return await request('open', { song: chart.source, version: latest });
       }
     } catch { /* Open the song that was chosen. */ }
     return chart;
@@ -91,9 +100,11 @@ export class ReviewPanel {
     this.cancelComment(false);
     this.chart = chart; this.state = null; this.ready = null;
     clearTimeout(this.pollTimer);
+    if (!chart.source) this.state = { available: false, reason: 'Open this song from the library to review it.' };
     this.render();
+    if (!chart.source) return;
     try {
-      const state = await request(`status?song=${chart.id}`);
+      const state = await request(`status?song=${chart.source}&version=${chart.version ?? 1}`);
       if (token === this.token) this.apply(state);
     } catch (error) {
       if (token === this.token) { this.state = { available: false, reason: error.message }; this.render(); }
@@ -183,7 +194,7 @@ export class ReviewPanel {
     $('comment-save').disabled = true;
     const token = this.token;
     try {
-      const state = await request('comment', { song: this.chart.id, version: this.current, time: this.draft.time, text });
+      const state = await request('comment', { song: this.chart.source, version: this.current, time: this.draft.time, text });
       if (token !== this.token) return;
       const { wasPlaying } = this.draft;
       this.closeComment();
@@ -211,7 +222,7 @@ export class ReviewPanel {
   }
 
   async deleteComment(id) {
-    try { this.apply(await request('comment/delete', { song: this.chart.id, id })); }
+    try { this.apply(await request('comment/delete', { song: this.chart.source, version: this.current, id })); }
     catch (error) { this.host.message(error.message, true); }
   }
 
@@ -219,11 +230,34 @@ export class ReviewPanel {
 
   async revise() {
     try {
-      const job = await request('revise', { song: this.chart.id, version: this.current });
+      const job = await request('revise', { song: this.chart.source, version: this.current });
       this.state = { ...this.state, job };
       this.ready = null;
       this.render();
       this.poll();
+    } catch (error) {
+      this.host.message(error.message, true);
+    }
+  }
+
+  async cancelPass() {
+    $('review-cancel').disabled = true;
+    try {
+      await request('cancel', { song: this.chart.source });
+      this.poll();
+    } catch (error) {
+      this.host.message(error.message, true);
+    } finally {
+      $('review-cancel').disabled = false;
+    }
+  }
+
+  // The original file changed after the personal copy was made.
+  async resolveOriginal(choice) {
+    try {
+      await request('original', { song: this.chart.source, choice });
+      if (choice === 'replace') await this.host.switchChart(await request('open', { song: this.chart.source, version: 1 }));
+      else this.apply(await request(`status?song=${this.chart.source}&version=${this.current}`));
     } catch (error) {
       this.host.message(error.message, true);
     }
@@ -234,7 +268,7 @@ export class ReviewPanel {
     const token = this.token;
     this.pollTimer = setTimeout(async () => {
       try {
-        const job = await request(`job?song=${this.chart.id}`);
+        const job = await request(`job?song=${this.chart.source}`);
         if (token !== this.token) return;
         if (job.state === 'running') {
           this.state = { ...this.state, job };
@@ -242,7 +276,7 @@ export class ReviewPanel {
           this.poll();
           return;
         }
-        const state = await request(`status?song=${this.chart.id}`);
+        const state = await request(`status?song=${this.chart.source}&version=${this.current}`);
         if (token !== this.token) return;
         this.ready = job.state === 'done' && job.result?.version > this.current ? job.result.version : null;
         this.apply(state);
@@ -255,7 +289,7 @@ export class ReviewPanel {
   async openVersion(number) {
     if (!this.chart || number === this.current) return;
     try {
-      const chart = await request('open', { song: this.chart.id, version: number });
+      const chart = await request('open', { song: this.chart.source, version: number });
       await this.host.switchChart(chart);
     } catch (error) {
       this.host.message(error.message, true);
@@ -288,12 +322,14 @@ export class ReviewPanel {
 
   render() {
     const available = this.available;
-    $('review').hidden = !available && !(this.chart?.format === 'ToneLib' && this.state?.reason);
+    $('review').hidden = !available && !(this.chart && this.chart.format !== 'Rocksmith 2014' && this.state?.reason);
     $('review-body').hidden = !available;
     $('review-unavailable').textContent = available ? '' : this.state?.reason ?? '';
     this.highlight();
     this.renderMarks();
     if (!available) return;
+    $('review-copy').hidden = !this.state.copies_on_edit;
+    $('review-original').hidden = !this.state.source_changed;
     this.renderVersions();
     this.renderComments();
     this.renderStatus();
@@ -319,6 +355,10 @@ export class ReviewPanel {
       $('review-newer').textContent = this.ready ? `▶ Listen to v${newer} — it is ready` : `Newest: v${newer} ▸`;
       $('review-newer').classList.toggle('ready', Boolean(this.ready));
     }
+    const native = this.state.session?.format === 'basstab' || (this.chart.format === 'BassTab' && !this.state.session);
+    $('review-export').hidden = !native;
+    $('review-export').href = `/api/review/export?${new URLSearchParams({ song: this.chart.source, version: this.current })}`;
+    $('review-export').textContent = `Save v${this.current} as a file`;
   }
 
   renderComments() {
@@ -345,9 +385,11 @@ export class ReviewPanel {
     status.className = `review-status ${job.state}`;
     if (job.state === 'running') status.textContent = job.messages?.at(-1) ?? 'Working…';
     else if (job.state === 'failed') status.textContent = `The AI pass failed: ${job.error}`;
+    else if (job.state === 'cancelled') status.textContent = 'Cancelled. Nothing was changed.';
     else if (job.state === 'done' && job.result?.state === 'no_changes') status.textContent = 'No changes were made. See the replies below.';
     else status.textContent = '';
     const running = job.state === 'running', pending = this.pending.length;
+    $('review-cancel').hidden = !running;
     $('review-revise').disabled = !pending || running;
     $('review-revise').textContent = running ? 'Revising…' : pending ? `Revise with AI (${pending})` : 'Revise with AI';
   }
@@ -449,6 +491,9 @@ export class ReviewPanel {
     $('review-revise').addEventListener('click', () => this.revise());
     $('review-version').addEventListener('change', event => this.openVersion(Number(event.target.value)));
     $('review-newer').addEventListener('click', event => this.openVersion(Number(event.currentTarget.dataset.version)));
+    $('review-cancel').addEventListener('click', () => this.cancelPass());
+    $('review-keep-copy').addEventListener('click', () => this.resolveOriginal('keep'));
+    $('review-use-changed').addEventListener('click', () => this.resolveOriginal('replace'));
     $('review-prev').addEventListener('click', () => this.jump(-1));
     $('review-next').addEventListener('click', () => this.jump(1));
     $('guidance').addEventListener('toggle', () => { if ($('guidance').open) this.loadGuidance(); });

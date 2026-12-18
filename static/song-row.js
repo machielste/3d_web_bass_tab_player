@@ -35,7 +35,7 @@ export function createRow(song, index, handlers) {
   row.append(cover(song, 'row-cover'), info, node('span', 'row-tuning', song.tuning.join(' ')),
     node('span', 'row-year', song.year ? String(song.year) : '—'),
     node('span', 'row-duration', formatTime(song.duration)), favorite);
-  row.classList.toggle('unavailable', !song.available);
+  row.classList.toggle('unavailable', !(song.available || song.personal));
   row.addEventListener('click', handlers.onSelect);
   row.addEventListener('dblclick', handlers.onPlay);
   return row;

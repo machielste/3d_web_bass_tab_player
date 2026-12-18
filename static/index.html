@@ -61,16 +61,20 @@
         <div id="review-body">
           <select id="review-version" aria-label="Song version"></select>
           <button id="review-newer" class="text-button review-newer" type="button" hidden></button>
+          <div id="review-original" class="review-original" hidden><p>The original file changed after you made your copy. You are playing your copy.</p><div><button id="review-keep-copy" class="secondary-button" type="button">Keep my copy</button><button id="review-use-changed" class="text-button" type="button">Use the changed file</button></div></div>
           <button id="review-record" class="secondary-button review-record" type="button" aria-keyshortcuts="C"><span aria-hidden="true">●</span> Comment here <kbd>C</kbd></button>
           <ol id="review-comments" class="review-comments" aria-label="Comments for the next revision"></ol>
           <p id="review-empty" class="muted">Pause anywhere with <kbd>C</kbd> and say what is wrong.</p>
+          <p id="review-copy" class="muted" hidden>Your first comment makes a personal copy of this song. The original file stays as it is.</p>
           <button id="review-revise" class="open-button review-revise" type="button" disabled>Revise with AI</button>
+          <button id="review-cancel" class="text-button" type="button" hidden>Cancel this pass</button>
           <p id="review-status" class="review-status" role="status" aria-live="polite"></p>
           <div id="review-result" class="review-result" hidden>
             <div class="review-summary-row"><span id="review-summary"></span><span id="review-nav" class="review-nav"><button id="review-prev" type="button" aria-label="Previous change" aria-keyshortcuts="[">‹</button><button id="review-next" type="button" aria-label="Next change" aria-keyshortcuts="]">›</button></span></div>
             <ol id="review-replies" class="review-replies" aria-label="Replies"></ol>
             <div id="review-own" class="review-own" hidden><p class="review-own-title">Fixed on my own</p><ol id="review-own-list" aria-label="Fixes Claude made on its own"></ol></div>
           </div>
+          <a id="review-export" class="text-button review-export" download hidden>Save as a file</a>
           <details id="guidance" class="review-guidance"><summary>Instructions for Claude</summary>
             <p class="muted">Sent with every pass, for every song. They set how freely Claude fixes things beyond your comments.</p>
             <textarea id="guidance-text" rows="9" aria-label="Instructions for Claude"></textarea>

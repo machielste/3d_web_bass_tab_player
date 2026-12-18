@@ -17,6 +17,7 @@ from collections import OrderedDict
 from pathlib import Path
 
 from .chart import CHART_VERSION, ImportFailure, audio_suffix
+from .projects import Source
 from .psarc import Psarc
 from .rocksmith import NO_WINDOW, find_audio
 
@@ -177,12 +178,20 @@ def decode_excerpt(decoder: Path, source: Path, clip: Path, start: float):
         process.stdout.close()
 
 
+def song_source(song: dict) -> Source:
+    """What a catalog row stands for, with the names a personal copy should keep."""
+    if song.get("source"):  # Played from its personal copy.
+        return song["source"]
+    metadata = song["metadata"]
+    return Source(Path(song["path"]), metadata["selector"], {key: metadata.get(key) for key in ("album", "year")})
+
+
 class MediaJobs:
     """One decoder at a time. Play jumps queued previews; stale previews skip."""
 
     def __init__(self, library, prepare, chart_cache: Path, decoder: Path, on_play=None):
         self.library, self.prepare, self.chart_cache, self.decoder = library, prepare, chart_cache, decoder
-        self.on_play = on_play  # Called with (chart id, source path) for each opened song.
+        self.on_play = on_play  # Turns a chart and its Source into what the page gets.
         self.queue, self.lock = queue.PriorityQueue(), threading.Lock()
         self.jobs, self.latest, self.serial = OrderedDict(), OrderedDict(), 0
         threading.Thread(target=self._run, name="library-media", daemon=True).start()
@@ -244,7 +253,7 @@ class MediaJobs:
             chart = self.prepare(Path(song["path"]), arrangement=song["metadata"]["selector"] or None)
             self.library.prepared(song, chart["id"])
         if self.on_play:
-            self.on_play(chart["id"], Path(song["path"]))
+            return self.on_play(chart, song_source(song))
         return chart
 
     def _prepared_chart(self, song: dict) -> dict | None:

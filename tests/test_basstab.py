@@ -17,6 +17,7 @@ from tabplayer.basstab import basstab_metadata, read_basstab
 from tabplayer.catalog import Library
 from tabplayer.chart import CHART_VERSION, ImportFailure
 from tabplayer.media import MediaJobs, preview_source
+from tabplayer.projects import Projects
 from tabplayer.review import Review, find_engine
 from tabplayer.web import LocalServer
 from test_importers import make_song
@@ -165,7 +166,8 @@ class LibraryTests(unittest.TestCase):
     def play(self, library):
         jobs = MediaJobs.__new__(MediaJobs)  # Without its worker thread.
         jobs.library, jobs.prepare, jobs.chart_cache, jobs.on_play = library, charts.prepare, charts.CACHE, None
-        return jobs._play(library.source(library.page(format="BassTab")["items"][0]["id"]))
+        item = next(i for i in library.page(format="BassTab")["items"] if i["title"] != "Other")
+        return jobs._play(library.source(item["id"]))
 
     def test_play_restart_eviction_and_changes(self):
         chart = self.play(self.library)
@@ -186,6 +188,60 @@ class LibraryTests(unittest.TestCase):
         self.assertNotEqual(changed["id"], chart["id"])
         self.assertEqual(changed["notes"][0]["fret"], 6)
         self.assertTrue(restarted.page(format="BassTab", favorites=True)["items"])
+
+    def with_personal_copy(self):
+        """The ToneLib song, edited: it has a personal copy and is a favorite."""
+        self.projects = Projects(self.base / ".data" / "projects")
+        self.library = Library(self.base / "catalog.sqlite3", self.base / "media", self.projects)
+        self.addCleanup(self.library.close)
+        song = self.library.page(format="ToneLib")["items"][0]
+        self.library.set_favorite(song["id"], True)
+        source = self.library.locate(song["id"])
+        self.assertEqual(source.id, song["id"])
+        self.projects.create(source, lambda folder: make_basstab(
+            folder / "Timing fixture.basstab", {"manifest": {"title": "Timing fixture", "tuning": [28, 33, 38, 43]},
+                                                "score": {"beats": [], "notes": [CONTRACT["score"]["notes"][0]]}}))
+        self.library.scan()
+        return song
+
+    def test_an_edited_song_is_listed_once(self):
+        song = self.with_personal_copy()
+        page = self.library.page()
+        self.assertEqual(page["total"], 2)
+        self.assertEqual([item["personal"] for item in page["items"]], [item["id"] == song["id"] for item in page["items"]])
+        self.assertEqual(len(self.library.status()["roots"]), 1)
+        with self.assertRaisesRegex(ImportFailure, "already"):
+            self.library.add_root(str(self.projects.root))
+
+    def test_a_deleted_original_leaves_the_edited_song_in_the_library(self):
+        song = self.with_personal_copy()
+        original = (self.folder / "old.song").read_bytes()
+        (self.folder / "old.song").unlink()
+        self.assertEqual(self.library.source(song["id"])["source"].id, song["id"])  # Before the next scan.
+        self.library.scan()
+        items = self.library.page(query="timing", favorites=True)["items"]
+        self.assertEqual([(item["id"], item["format"], item["available"]) for item in items], [(song["id"], "BassTab", 1)])
+        chart = self.play(self.library)
+        self.assertEqual(chart["format"], "BassTab")
+        self.assertEqual(len(self.library.status()["roots"]), 1)
+        revision = self.library.status()["revision"]
+        self.library.scan()
+        self.assertEqual(self.library.status()["revision"], revision)  # Nothing new, nothing written.
+        (self.folder / "old.song").write_bytes(original)
+        self.library.scan()
+        items = self.library.page(query="timing")["items"]
+        self.assertEqual([(item["id"], item["format"], item["favorite"]) for item in items], [(song["id"], "ToneLib", 1)])
+
+    def test_a_moved_original_keeps_its_copy_and_favorite(self):
+        song = self.with_personal_copy()
+        (self.folder / "albums").mkdir()
+        (self.folder / "old.song").rename(self.folder / "albums" / "renamed.song")
+        self.library.scan()
+        items = self.library.page(format="ToneLib", favorites=True)["items"]
+        self.assertEqual(len(items), 1)
+        self.assertNotEqual(items[0]["id"], song["id"])
+        self.assertTrue(items[0]["personal"])
+        self.assertEqual(self.library.page()["total"], 2)
 
     def test_preview_uses_the_embedded_recording(self):
         song = self.library.source(self.library.page(format="BassTab")["items"][0]["id"])
@@ -261,12 +317,28 @@ class PlaybackTests(unittest.TestCase):
         with self.assertRaisesRegex(ImportFailure, "basstab"):
             charts.prepare(self.folder / "song.txt")
 
-    def test_projects_have_no_review_panel_yet(self):
-        source = make_basstab(self.folder / "song.basstab")
-        chart = charts.prepare(source)
-        review = Review(charts.prepare, ["engine"])
-        review.register(chart["id"], source)
-        self.assertFalse(review.status(chart["id"])["available"])
+    def test_versions_share_the_projects_recording(self):
+        project = make_basstab(self.folder / "song.basstab")
+        base = charts.prepare(project)
+        snapshots = []
+        for name, fret in (("v2.json", 3), ("v3.json", 4)):
+            notes = [dict(note, pinned=True) for note in CONTRACT["valid"][0]["expected"]["notes"]]
+            snapshots.append(self.folder / name)
+            snapshots[-1].write_text(json.dumps({"notes": [dict(notes[0], fret=fret), *notes[1:]]}))
+        second, third = (charts.prepare_version(project, snapshot) for snapshot in snapshots)
+        self.assertEqual(len({base["id"], second["id"], third["id"]}), 3)
+        self.assertEqual((second["notes"][0]["fret"], third["notes"][0]["fret"]), (3, 4))
+        self.assertNotIn("pinned", second["notes"][0])
+        self.assertEqual({chart["audio_url"] for chart in (second, third)}, {base["audio_url"]})
+        self.assertEqual([path.name for path in charts.CACHE.rglob("audio.*")], ["audio.flac"])
+        self.assertEqual(json.loads(self.request("GET", f"/songs/{second['id']}/chart.json")[1]), second)
+        # A version still plays after the cache gave up the recording.
+        (charts.CACHE / base["id"] / "audio.flac").unlink()
+        self.assertEqual(charts.prepare_version(project, snapshots[0]), second)
+        self.assertEqual(self.request("GET", second["audio_url"])[1], FLAC)
+        snapshots[0].write_text(json.dumps({"notes": [dict(notes[0], fret=99)]}))
+        with self.assertRaisesRegex(ImportFailure, "fret"):
+            charts.prepare_version(project, snapshots[0])
 
 
 @unittest.skipUnless((TRANSCRIBER / "tests").is_dir(), "the transcriber is not beside the player")

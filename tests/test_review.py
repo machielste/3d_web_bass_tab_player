@@ -1,25 +1,56 @@
+"""The bridge to the review engine, with an engine that answers from a script."""
+import hashlib
 import json
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
+from tabplayer import charts
 from tabplayer.chart import ImportFailure
-from tabplayer.review import Review, session_dir
+from tabplayer.projects import Projects, Source, safe_name
+from tabplayer.review import Review, has_session, session_dir
 from tabplayer.scanner import Scanner
+from test_basstab import make_basstab
 
 # Answers like `python -m bass_transcriber.review` and records its arguments.
 FAKE_ENGINE = r'''
-import json, sys
+import json, shutil, sys, time
 from pathlib import Path
 args = sys.argv[1:]
-Path(sys.argv[0]).with_name("calls.jsonl").open("a").write(json.dumps(args) + "\n")
+here = Path(sys.argv[0])
+with here.with_name("calls.jsonl").open("a") as log:
+    log.write(json.dumps(args) + "\n")
+def option(name):
+    return args[args.index(name) + 1]
+if args[0] in ("import", "migrate"):
+    if here.with_name("refuse").exists():
+        print(json.dumps({"ok": False, "error": "the converted version 2 differs"})); sys.exit(1)
+    if args[0] == "import":
+        request = json.loads(Path(args[1]).read_text(encoding="utf-8"))
+        here.with_name("request.json").write_text(json.dumps(request))
+        assert Path(option("--audio")).is_file()
+    shutil.copyfile(here.with_name("native.basstab"), option("--output"))
+    print(json.dumps({"ok": True})); sys.exit()
+if args[0] == "guidance":
+    store = here.with_name("guidance.txt")
+    if args[1] == "set":
+        store.write_text(args[2].removeprefix("--text="))
+    elif args[1] == "reset":
+        store.unlink(missing_ok=True)
+    text = store.read_text() if store.exists() else "default text"
+    print(json.dumps({"ok": True, "guidance": text, "is_default": not store.exists(),
+                      "default": "default text", "path": str(store)})); sys.exit()
 song = Path(args[1]) if args[0] != "comment" else Path(args[2])
-folder = song.with_name(song.stem + ".review")
-status = {"versions": [{"number": 1, "song": str(song)},
-                       {"number": 2, "song": str(folder / "Song.v2.song")}],
-          "comments": [], "job": None}
+native = song.suffix == ".basstab"
+folder = song.with_name((song.name if native else song.stem) + ".review")
+second = {"number": 2, "song": str(song), "snapshot": str(folder / "v2.json")} if native else {
+    "number": 2, "song": str(folder / "Song.v2.song")}
+status = {"versions": [{"number": 1, "song": str(song)}, second], "comments": [], "job": None,
+          "format": "basstab" if native else "tonelib"}
 if args[0] == "status":
     print(json.dumps({"ok": True, "status": status}))
 elif args[0] == "comment" and args[1] == "add":
@@ -27,87 +58,273 @@ elif args[0] == "comment" and args[1] == "add":
     print(json.dumps({"ok": True, "comment": {"id": "c-1", "text": args[-1]}, "status": status}))
 elif args[0] == "comment":
     print(json.dumps({"ok": False, "error": "this comment was already used for a revision"}))
-elif args[0] == "guidance":
-    store = Path(sys.argv[0]).with_name("guidance.txt")
-    if args[1] == "set":
-        store.write_text(args[2].removeprefix("--text="))
-    elif args[1] == "reset":
-        store.unlink(missing_ok=True)
-    text = store.read_text() if store.exists() else "default text"
-    print(json.dumps({"ok": True, "guidance": text, "is_default": not store.exists(),
-                      "default": "default text", "path": str(store)}))
+elif args[0] == "export":
+    shutil.copyfile(song, option("--output")); print(json.dumps({"ok": True}))
+elif args[0] == "cancel":
+    here.with_name("cancelled").touch(); print(json.dumps({"ok": True, "cancelled": True}))
 elif args[0] == "revise":
     print(json.dumps({"event": "progress", "message": "Listening to the bass"}), flush=True)
+    while here.with_name("slow").exists():
+        if here.with_name("cancelled").exists():
+            print(json.dumps({"ok": False, "error": "Cancelled. Nothing was changed."})); sys.exit(1)
+        time.sleep(.05)
     print(json.dumps({"ok": True, "event": "done", "result": {"state": "done", "version": 3}}))
 '''
 
 
 class ReviewBridgeTests(unittest.TestCase):
     def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.base = Path(self.temp.name)
-        self.song = self.base / "Song.song"
-        self.song.write_bytes(b"song")
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.base = Path(temp.name)
         self.engine = self.base / "engine.py"
         self.engine.write_text(FAKE_ENGINE)
+        make_basstab(self.base / "native.basstab")
+        patcher = patch.object(charts, "CACHE", self.base / "songs")
+        patcher.start()
+        self.addCleanup(patcher.stop)
         self.prepared = []
 
-        def prepare(path):
-            self.prepared.append(path)
-            return {"id": "b" * 64, "notes": []}
+        def prepare(path, arrangement=None):
+            self.prepared.append((Path(path), arrangement))
+            folder = charts.CACHE / ("b" * 64)
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / "audio.wav").write_bytes(b"RIFF")
+            return {"id": "b" * 64, "notes": [], "title": "A/B: Song - Bass", "audio_file": "audio.wav"}
 
-        self.review = Review(prepare, [sys.executable, str(self.engine)])
-        self.review.register("a" * 64, self.song)
+        def prepare_version(project, snapshot):
+            self.prepared.append((Path(project), Path(snapshot)))
+            return {"id": "c" * 64, "notes": []}
 
-    def tearDown(self):
-        self.temp.cleanup()
+        self.projects = Projects(self.base / "projects")
+        self.review = Review(prepare, [sys.executable, str(self.engine)], prepare_version=prepare_version,
+                             projects=self.projects)
+        self.song, self.song_id = self.add("Song.song")
+
+    def add(self, name, selector="", **details):
+        path = self.base / name
+        path.parent.mkdir(exist_ok=True)
+        if name.endswith(".basstab"):
+            make_basstab(path)
+        else:
+            path.write_bytes(name.encode())
+        return path, self.review.register(Source(path, selector, details))
+
+    def start_old_review(self):
+        session_dir(self.song).mkdir()
+        (session_dir(self.song) / "session.json").write_text("{}")
 
     def calls(self):
         file = self.base / "calls.jsonl"
         return [json.loads(line) for line in file.read_text().splitlines()] if file.exists() else []
 
-    def test_unknown_songs_and_missing_engine_are_not_reviewable(self):
-        self.assertFalse(self.review.status("c" * 64)["available"])
-        without = Review(lambda path: None, None)
-        without.register("a" * 64, self.song)
-        self.assertIn("transcriber", without.status("a" * 64)["reason"])
-        rocksmith = self.base / "pack_p.psarc"
-        rocksmith.write_bytes(b"x")
-        self.review.register("d" * 64, rocksmith)
-        self.assertFalse(self.review.status("d" * 64)["available"])
+    def finish(self, source_id):
+        deadline = time.monotonic() + 30
+        while self.review.job(source_id)["state"] == "running" and time.monotonic() < deadline:
+            time.sleep(.05)
+        return self.review.job(source_id)
 
-    def test_a_song_without_a_session_needs_no_engine_call(self):
-        state = self.review.status("a" * 64)
-        self.assertEqual(state, {"available": True, "current": 1, "session": None, "job": {"state": "idle"}})
+    # What can be reviewed
+
+    def test_unknown_songs_and_a_missing_engine_explain_themselves(self):
+        self.assertIn("library", self.review.status("c" * 64)["reason"])
+        self.assertIn("library", self.review.status("")["reason"])  # A file from the picker.
+        without = Review(lambda path: None, None)
+        source_id = without.register(Source(self.song))
+        self.assertIn("transcriber", without.status(source_id)["reason"])
+        chart = {"id": "b" * 64}
+        with patch.object(without, "prepare", return_value=chart):  # Playing needs no engine.
+            self.assertEqual(without.open_version(source_id, 1), {**chart, "source": source_id, "version": 1})
+
+    def test_songs_are_found_again_after_a_restart(self):
+        restarted = Review(None, self.review.engine, projects=self.projects,
+                           locate={self.song_id: Source(self.song)}.get)
+        self.assertTrue(restarted.status(self.song_id)["available"])
+
+    def test_looking_at_a_song_creates_nothing_and_asks_no_engine(self):
+        for name in ("Song.song", "pack_p.psarc", "Native.basstab"):
+            _, source_id = self.add(name)
+            before = sorted(self.base.rglob("*"))
+            state = self.review.status(source_id)
+            self.assertEqual((state["available"], state["current"], state["session"], state["job"]),
+                             (True, 1, None, {"state": "idle"}))
+            self.assertEqual(state["copies_on_edit"], name != "Native.basstab")
+            self.assertEqual(sorted(self.base.rglob("*")), before)
         self.assertEqual(self.calls(), [])
 
-    def test_comments_go_to_the_engine_and_errors_come_back(self):
-        state = self.review.add_comment("a" * 64, 1, 12.3456, "-- too many notes")
-        self.assertEqual(state["comment"]["text"], "--text=-- too many notes")
-        self.assertEqual(self.calls()[0], ["comment", "add", str(self.song.resolve()), "--version", "1",
-                                           "--time", "12.346", "--text=-- too many notes"])
-        self.assertEqual(self.review.status("a" * 64)["current"], 1)
-        with self.assertRaisesRegex(ImportFailure, "already used"):
-            self.review.delete_comment("a" * 64, "c-1")
+    def test_two_files_with_the_same_contents_are_two_songs(self):
+        _, first = self.add("one/Same.basstab")
+        _, second = self.add("two/Same.basstab")
+        self.assertNotEqual(first, second)
+        self.review.add_comment(first, 1, 1, "only here")
+        self.assertIsNotNone(self.review.status(first)["session"])
+        self.assertIsNone(self.review.status(second)["session"])
 
-    def test_versions_open_through_the_engine_and_become_reviewable(self):
-        chart = self.review.open_version("a" * 64, 2)
-        self.assertEqual(self.prepared, [session_dir(self.song) / "Song.v2.song"])
-        self.assertEqual(self.review.paths[chart["id"]], (session_dir(self.song) / "Song.v2.song").resolve())
+    # Personal copies
+
+    def test_the_first_comment_makes_one_personal_copy(self):
+        path, source_id = self.add("pack_p.psarc", "urn:bass2", album="Record", year=1999)
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        threads = [threading.Thread(target=self.review.add_comment, args=(source_id, 1, 12.3456, "-- too many"))
+                   for _ in range(3)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        imports = [call for call in self.calls() if call[0] == "import"]
+        self.assertEqual(len(imports), 1)
+        self.assertIn((path, "urn:bass2"), self.prepared)
+        request = json.loads((self.base / "request.json").read_text())
+        self.assertEqual((request["album"], request["year"]), ("Record", 1999))
+        self.assertEqual({key: request["source"][key] for key in ("kind", "file", "selector", "sha256")},
+                         {"kind": "rocksmith", "file": "pack_p.psarc", "selector": "urn:bass2", "sha256": digest})
+        self.assertTrue(request["source"]["limits"])
+        link = self.projects.find(source_id)
+        self.assertEqual(link.project.name, "A_B_ Song.basstab")
+        self.assertEqual(sorted(p.name for p in link.folder.iterdir()),
+                         ["A_B_ Song.basstab", "A_B_ Song.basstab.review", "link.json"])
+        self.assertEqual([p.name for p in self.projects.root.iterdir()], [link.folder.name])
+        comment = next(call for call in self.calls() if call[0] == "comment")
+        self.assertEqual(comment, ["comment", "add", str(link.project), "--version", "1", "--time", "12.346",
+                                   "--text=-- too many"])
+        state = self.review.status(source_id)
+        self.assertTrue(state["personal"] and not state["copies_on_edit"] and not state["source_changed"])
+        # The copy is found again by a new player.
+        self.assertEqual(Projects(self.projects.root).find(source_id).project, link.project)
+
+    def test_a_failed_copy_leaves_nothing_behind(self):
+        _, source_id = self.add("pack_p.psarc")
+        (self.base / "refuse").touch()
+        with self.assertRaises(ImportFailure):
+            self.review.add_comment(source_id, 1, 1, "x")
+        self.assertEqual(list(self.projects.root.iterdir()), [])
+        (self.base / "refuse").unlink()
+        self.review.add_comment(source_id, 1, 1, "x")
+        self.assertEqual(len(self.projects.links()), 1)
+
+    def test_two_arrangements_of_one_pack_get_their_own_copies(self):
+        path, first = self.add("pack_p.psarc", "bass1")
+        second = self.review.register(Source(path, "bass2"))
+        self.review.add_comment(first, 1, 1, "x")
+        self.review.add_comment(second, 1, 1, "x")
+        self.assertNotEqual(self.projects.find(first).project, self.projects.find(second).project)
+
+    def test_a_native_project_is_edited_in_place_unless_its_folder_is_read_only(self):
+        path, source_id = self.add("music/Native.basstab")
+        self.review.add_comment(source_id, 1, 1, "x")
+        self.assertTrue(has_session(path))
+        self.assertEqual(self.projects.links(), {})
+        path, source_id = self.add("cd/Native.basstab")
+        with patch("tabplayer.review.can_write", return_value=False):
+            self.review.add_comment(source_id, 1, 1, "x")
+        self.assertFalse(has_session(path))
+        self.assertEqual(self.projects.find(source_id).project.read_bytes(), path.read_bytes())
+
+    def test_a_reviewed_tonelib_song_takes_its_history_along(self):
+        self.start_old_review()
+        self.assertEqual(self.review.status(self.song_id)["session"]["format"], "tonelib")
+        self.assertTrue(self.review.status(self.song_id)["copies_on_edit"])
+        self.review.add_comment(self.song_id, 2, 1, "more")
+        self.assertEqual([call[0] for call in self.calls() if call[0] in ("migrate", "import")], ["migrate"])
+        self.assertEqual(self.review.status(self.song_id)["session"]["format"], "basstab")
+        self.assertTrue((session_dir(self.song) / "session.json").is_file())
+
+    def test_an_old_review_that_cannot_be_converted_stays_in_use(self):
+        self.start_old_review()
+        (self.base / "refuse").touch()
+        with patch("builtins.print"):
+            state = self.review.add_comment(self.song_id, 1, 2, "still works")
+        self.assertEqual(state["session"]["format"], "tonelib")
+        self.assertEqual(self.calls()[-1][2], str(self.song))
+        self.assertEqual(self.projects.links(), {})
+
+    def test_a_changed_original_never_replaces_the_copy_by_itself(self):
+        path, source_id = self.add("pack_p.psarc")
+        self.review.add_comment(source_id, 1, 1, "x")
+        link = self.projects.find(source_id)
+        path.write_bytes(path.read_bytes())  # Rewritten with the same contents.
+        self.assertFalse(self.review.status(source_id)["source_changed"])
+        path.write_bytes(b"an updated pack")
+        state = self.review.status(source_id)
+        self.assertTrue(state["source_changed"] and state["available"])
+        self.assertEqual(self.review.project_of(self.review.source(source_id)), link.project)
+        self.review.resolve_change(source_id, "keep")
+        self.assertFalse(self.review.status(source_id)["source_changed"])
+        path.write_bytes(b"another update")
+        kept = self.review.resolve_change(source_id, "replace")["kept_in"]
+        self.assertTrue((Path(kept) / link.project.name).is_file())
+        self.assertIsNone(self.review.status(source_id)["session"])
+        self.review.add_comment(source_id, 1, 1, "new start")
+        self.assertNotEqual(self.projects.find(source_id).project, link.project)
+        self.assertNotEqual(Projects(self.projects.root).find(source_id).project, link.project)
+
+    def test_a_missing_original_leaves_the_copy_reachable(self):
+        path, source_id = self.add("pack_p.psarc")
+        self.review.add_comment(source_id, 1, 1, "x")
+        path.unlink()
+        self.assertTrue(self.review.status(source_id)["available"])
+        self.review.open_version(source_id, 1)
+        self.assertEqual(self.prepared[-1][0], self.projects.find(source_id).project)
+
+    def test_titles_become_safe_file_names(self):
+        for title, name in (("AC/DC: Live?", "AC_DC_ Live_"), ("  ... ", "Song"), ("x" * 200, "x" * 80), ("a\nb", "a_b")):
+            self.assertEqual(safe_name(title), name)
+
+    # Versions, passes and instructions
+
+    def test_versions_open_with_their_number_and_song(self):
+        _, source_id = self.add("music/Native.basstab")
+        self.review.add_comment(source_id, 1, 1, "x")
+        project = self.review.project_of(self.review.source(source_id))
+        chart = self.review.open_version(source_id, 2)
+        self.assertEqual((chart["source"], chart["version"]), (source_id, 2))
+        self.assertEqual(self.prepared[-1], (project, session_dir(project) / "v2.json"))
+        self.assertEqual(self.review.open_version(source_id, 1)["version"], 1)
         with self.assertRaisesRegex(ImportFailure, "does not exist"):
-            self.review.open_version("a" * 64, 9)
+            self.review.open_version(source_id, 9)
+        self.start_old_review()
+        self.review.open_version(self.song_id, 2)
+        self.assertEqual(self.prepared[-1][0], session_dir(self.song) / "Song.v2.song")
+
+    def test_engine_errors_come_back(self):
+        _, source_id = self.add("music/Native.basstab")
+        with self.assertRaisesRegex(ImportFailure, "already used"):
+            self.review.delete_comment(source_id, "c-1")
 
     def test_an_ai_pass_runs_in_the_background_and_reports_progress(self):
-        job = self.review.revise("a" * 64, 2)
-        self.assertEqual(job["state"], "running")
-        deadline = time.monotonic() + 30
-        while self.review.job("a" * 64)["state"] == "running" and time.monotonic() < deadline:
-            time.sleep(.05)
-        job = self.review.job("a" * 64)
-        self.assertEqual(job["state"], "done")
-        self.assertEqual(job["result"]["version"], 3)
+        _, source_id = self.add("music/Native.basstab")
+        self.review.add_comment(source_id, 1, 1, "x")
+        self.assertEqual(self.review.revise(source_id, 2)["state"], "running")
+        job = self.finish(source_id)
+        self.assertEqual((job["state"], job["result"]["version"]), ("done", 3))
         self.assertIn("Listening to the bass", job["messages"])
-        self.assertEqual(self.calls()[-1], ["revise", str(self.song.resolve()), "--version", "2"])
+        self.assertEqual(self.calls()[-1][0], "revise")
+
+    def test_one_pass_at_a_time_and_it_can_be_cancelled(self):
+        _, source_id = self.add("music/Native.basstab")
+        self.review.add_comment(source_id, 1, 1, "x")
+        (self.base / "slow").touch()
+        self.review.revise(source_id, 1)
+        with self.assertRaisesRegex(ImportFailure, "already running"):
+            self.review.revise(source_id, 1)
+        self.review.cancel(source_id)
+        self.assertEqual(self.finish(source_id)["state"], "cancelled")
+
+    def test_a_pass_that_outlived_the_player_is_still_shown(self):
+        path, source_id = self.add("music/Native.basstab")
+        self.review.add_comment(source_id, 1, 1, "x")
+        record = {"id": "job-1", "state": "running", "message": "Writing", "heartbeat": time.time(), "base_version": 2}
+        (session_dir(path) / "job.json").write_text(json.dumps(record))
+        self.assertEqual(self.review.job(source_id)["messages"], ["Writing"])
+        (session_dir(path) / "job.json").write_text(json.dumps({**record, "heartbeat": time.time() - 999}))
+        self.assertEqual(self.review.job(source_id)["state"], "idle")
+
+    def test_a_version_is_saved_as_a_file(self):
+        _, source_id = self.add("music/Native.basstab")
+        target = self.base / "download"
+        target.mkdir()
+        self.assertEqual(self.review.export(source_id, 2, target), target / "Native v2.basstab")
+        self.assertTrue((target / "Native v2.basstab").is_file())
 
     def test_guidance_is_read_and_changed_through_the_engine(self):
         self.assertEqual(self.review.guidance(), {"guidance": "default text", "is_default": True,

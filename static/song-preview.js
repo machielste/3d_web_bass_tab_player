@@ -37,7 +37,7 @@ export class SongPreview {
   }
 
   async play(song, selection = this.selection, force = false) {
-    if ((!this.enabled && !force) || !song.available || !this.isVisible()) return;
+    if ((!this.enabled && !force) || !(song.available || song.personal) || !this.isVisible()) return;
     const current = () => this.isVisible() && selection === this.selection;
     this.status('Loading preview…');
     try {

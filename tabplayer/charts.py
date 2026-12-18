@@ -9,14 +9,15 @@ import tempfile
 import threading
 from pathlib import Path
 
-from .basstab import read_basstab
-from .chart import CHART_VERSION, ImportFailure
+from .basstab import read_basstab, read_snapshot
+from .chart import CHART_VERSION, ImportFailure, finish_chart
 from .media import trim_cache
 from .paths import STATE_ROOT
 from .rocksmith import read_rocksmith
 from .tonelib import read_tonelib
 
 CACHE = STATE_ROOT / ".cache/songs"
+EXPORTS = STATE_ROOT / ".cache/exports"
 CACHE_BUDGET = 4 * 1024 ** 3
 CACHE_VERSION = f"tab-player-chart-v{CHART_VERSION}\0".encode("ascii")
 SONG_SUFFIXES = (".basstab", ".song", ".psarc")
@@ -80,3 +81,25 @@ def prepare(path: Path, original_name: str | None = None, *, arrangement: str | 
                 item.replace(destination / item.name)
         trim_cache(CACHE, "*/audio.*", CACHE_BUDGET)
         return chart
+
+
+def prepare_version(project: Path, snapshot: Path) -> dict:
+    """The chart of a review version: other notes over the project's own recording.
+
+    Its id covers the project and the notes, so no two versions share a chart.
+    The audio stays with the project's chart and is not stored again.
+    """
+    base = prepare(project)
+    digest = hashlib.sha256(CACHE_VERSION + b"version\0" + base["id"].encode("ascii") + b"\0" + snapshot.read_bytes())
+    key = digest.hexdigest()
+    folder = CACHE / key
+    with IMPORT_LOCK:
+        manifest = folder / "chart.json"
+        if manifest.is_file():
+            return json.loads(manifest.read_text(encoding="utf-8"))
+        chart = finish_chart({**base, "notes": read_snapshot(snapshot, len(base["tuning"])), "id": key})
+        folder.mkdir(parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile("w", dir=folder, suffix=".tmp", delete=False, encoding="utf-8") as file:
+            json.dump(chart, file, ensure_ascii=False)
+        os.replace(file.name, manifest)
+    return chart

@@ -261,6 +261,15 @@ kbd { font: 10px "Segoe UI", sans-serif; color: #6b8c9a; border: 1px solid #2b42
 .review-status.running::before { content: ''; display: inline-block; width: 7px; height: 7px; margin-right: 6px; border-radius: 50%; background: #e1d7a3; animation: review-pulse 1s ease-in-out infinite alternate; }
 .review-status.failed { color: #ffaaa7; }
 @keyframes review-pulse { from { opacity: .25; } to { opacity: 1; } }
+#review-cancel { display: block; padding: 8px 0 0; font-size: 10px; }
+#review-cancel[hidden] { display: none; }
+#review-copy { margin: 10px 0 0; font-size: 10px; line-height: 1.5; }
+.review-original { margin-top: 12px; padding: 10px; border: 1px solid #4b4430; border-radius: 5px; color: #e1d7a3; font-size: 10px; line-height: 1.5; }
+.review-original p { margin: 0 0 8px; }
+.review-original div { display: flex; flex-wrap: wrap; gap: 8px; }
+.review-original button { font-size: 10px; padding: 6px 8px; }
+.review-export { display: inline-block; margin-top: 12px; font-size: 10px; text-decoration: none; }
+.review-export[hidden] { display: none; }
 .review-result { margin-top: 12px; }
 .review-summary-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: #f1a7e4; }
 .review-nav { display: flex; gap: 4px; }

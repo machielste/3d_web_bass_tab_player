@@ -12,7 +12,7 @@ import threading
 import traceback
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, quote, urlsplit
 
 from . import charts
 from .chart import ImportFailure
@@ -194,16 +194,19 @@ class Handler(BaseHTTPRequestHandler):
         """Comments, AI passes and versions of the song that is open."""
         review = self.server.review
         body = self.json_body(int(self.headers.get("Content-Length", "0")), MAX_REVIEW_BODY)
-        song = str(body.get("song", ""))
+        song, version = str(body.get("song", "")), int(body.get("version", 1))
         if path == "/api/review/comment":
-            return self.json(review.add_comment(song, int(body.get("version", 1)), float(body.get("time", 0)),
-                                                str(body.get("text", ""))))
+            return self.json(review.add_comment(song, version, float(body.get("time", 0)), str(body.get("text", ""))))
         if path == "/api/review/comment/delete":
-            return self.json(review.delete_comment(song, str(body.get("id", ""))))
+            return self.json(review.delete_comment(song, str(body.get("id", "")), version))
         if path == "/api/review/revise":
-            return self.json(review.revise(song, int(body.get("version", 1))))
+            return self.json(review.revise(song, version))
+        if path == "/api/review/cancel":
+            return self.json(review.cancel(song))
         if path == "/api/review/open":
-            return self.json(review.open_version(song, int(body.get("version", 1))))
+            return self.json(review.open_version(song, version))
+        if path == "/api/review/original":
+            return self.json(review.resolve_change(song, str(body.get("choice", ""))))
         if path == "/api/review/guidance":
             return self.json(review.set_guidance(str(body.get("text", ""))))
         return self.json({"error": "Not found"}, 404)
@@ -261,14 +264,9 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/api/library/"):
             return self.library_get(path, parse_qs(parts.query))
         if path in ("/api/review/status", "/api/review/job", "/api/review/guidance"):
-            song = parse_qs(parts.query).get("song", [""])[0]
-            try:
-                review = self.server.review
-                if path.endswith("guidance"):
-                    return self.json(review.guidance())
-                return self.json(review.status(song) if path.endswith("status") else review.job(song))
-            except ImportFailure as error:
-                return self.json({"error": str(error)}, 422)
+            return self.review_get(path, parse_qs(parts.query))
+        if path == "/api/review/export":
+            return self.export(parse_qs(parts.query))
         artwork = ART_PATH.fullmatch(path)
         if artwork:
             try:
@@ -280,6 +278,27 @@ class Handler(BaseHTTPRequestHandler):
         if file is None or not file.is_file():
             return self.send_error(404)
         self.send_file(file, immutable=path.startswith(("/songs/", "/library/")), head_only=head_only)
+
+    def review_get(self, path: str, query: dict):
+        review, song = self.server.review, query.get("song", [""])[0]
+        try:
+            if path.endswith("guidance"):
+                return self.json(review.guidance())
+            if path.endswith("job"):
+                return self.json(review.job(song))
+            return self.json(review.status(song, int(query.get("version", ["1"])[0])))
+        except (ImportFailure, ValueError) as error:
+            return self.json({"error": str(error)}, 422)
+
+    def export(self, query: dict):
+        """Download one version as a .basstab of its own."""
+        charts.EXPORTS.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=charts.EXPORTS) as folder:
+            try:
+                file = self.server.review.export(query.get("song", [""])[0], int(query.get("version", ["1"])[0]), Path(folder))
+            except (ImportFailure, ValueError) as error:
+                return self.json({"error": str(error)}, 422)
+            self.send_file(file, immutable=False, head_only=False, download=True)
 
     def library_get(self, path: str, query: dict):
         library = self.server.library
@@ -313,7 +332,7 @@ class Handler(BaseHTTPRequestHandler):
             return charts.CACHE / song[1] / song[2]
         return None
 
-    def send_file(self, file: Path, *, immutable: bool, head_only: bool):
+    def send_file(self, file: Path, *, immutable: bool, head_only: bool, download=False):
         size = file.stat().st_size
         try:
             start, end, partial = byte_range(self.headers.get("Range"), size)
@@ -330,6 +349,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Accept-Ranges", "bytes")
         self.send_header("Cache-Control", "public, max-age=31536000, immutable" if immutable else "no-cache")
         self.send_header("X-Content-Type-Options", "nosniff")
+        if download:
+            self.send_header("Content-Disposition", f"attachment; filename*=UTF-8''{quote(file.name)}")
         if partial:
             self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
         self.end_headers()

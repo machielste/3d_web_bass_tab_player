@@ -15,12 +15,14 @@ from pathlib import Path
 
 from PIL import Image, ImageOps
 
+from .basstab import basstab_metadata
 from .chart import ImportFailure
 from .favorites import favorite_records, match_favorites
 from .media import trim_cache
 from .paths import canonical, identity
+from .projects import Link, Projects, Source
 from .psarc import Psarc
-from .scanner import Scanner, search_row
+from .scanner import PERSONAL_ROOT, Scanner, search_row
 
 PAGE_LIMIT = 100
 MAX_SNAPSHOTS = 12
@@ -72,11 +74,20 @@ def media_key(song_id: str, size: int, mtime: int) -> str:
     return identity(song_id + str(size) + str(mtime) + "media-v1")
 
 
+def personal_source(link: Link) -> dict:
+    """What to play for a song whose own file is out of reach: its personal copy."""
+    project, song_id = link.project, link.data["source"]
+    stat = project.stat()
+    return dict(id=song_id, path=str(project), size=stat.st_size, mtime=stat.st_mtime_ns, prepared=None,
+                metadata=basstab_metadata(project)[0], source=link.source,
+                media_key=media_key(song_id, stat.st_size, stat.st_mtime_ns))
+
+
 class Library:
-    def __init__(self, database: Path, media: Path):
+    def __init__(self, database: Path, media: Path, projects: Projects | None = None):
         database.parent.mkdir(parents=True, exist_ok=True)
         media.mkdir(parents=True, exist_ok=True)
-        self.database, self.media = database, media
+        self.database, self.media, self.projects = database, media, projects
         self.snapshots = OrderedDict()
         self.snapshot_lock, self.art_lock = threading.Lock(), threading.Semaphore(2)
         with self.connect() as db:
@@ -144,6 +155,8 @@ class Library:
         path = Path(value).expanduser()
         if not path.is_absolute() or not path.is_dir():
             raise ImportFailure("Choose an existing folder on this computer.")
+        if self.projects is not None and Path(canonical(path)).is_relative_to(canonical(self.projects.root)):
+            raise ImportFailure("Your personal copies are part of the library already.")
         with self.connect() as db:
             db.execute("INSERT OR IGNORE INTO roots(path) VALUES (?)", (canonical(path),))
             self.bump_revision(db)
@@ -157,7 +170,7 @@ class Library:
 
     def status(self) -> dict:
         with self.connect() as db:
-            roots = [dict(r) for r in db.execute("SELECT * FROM roots ORDER BY id")]
+            roots = [dict(r) for r in db.execute("SELECT * FROM roots WHERE id!=? ORDER BY id", (PERSONAL_ROOT,))]
             count = db.execute(f"SELECT count(*) FROM songs s WHERE {LISTED}").fetchone()[0]
             skipped = db.execute("SELECT count(*) FROM files f WHERE f.error!='' "
                                  "AND EXISTS (SELECT 1 FROM root_files WHERE file=f.id)").fetchone()[0]
@@ -220,6 +233,10 @@ class Library:
                     self.snapshots.popitem(last=False)
         wanted = ids[offset:offset + limit]
         rows = self._rows(wanted + ([selected] if selected in ids and selected not in wanted else []))
+        if self.projects is not None:
+            copies = self.projects.links()
+            for song_id, item in rows.items():
+                item["personal"] = song_id in copies
         return dict(snapshot=snapshot, revision=revision, total=len(ids), offset=offset,
                     anchor_index=ids.index(anchor) if anchor in ids else -1,
                     selected_index=ids.index(selected) if selected in ids else -1,
@@ -267,8 +284,31 @@ class Library:
 
     # Playback sources
 
+    def locate(self, song_id: str) -> Source | None:
+        """The file and arrangement a listed song stands for, also when it is out of reach."""
+        with self.connect() as db:
+            row = db.execute("SELECT s.metadata,f.path FROM songs s JOIN files f ON s.file=f.id WHERE s.id=?",
+                             (song_id,)).fetchone()
+        if row is None:
+            return None
+        metadata = json.loads(row["metadata"])
+        return Source(Path(row["path"]), metadata["selector"], {key: metadata.get(key) for key in ("album", "year")})
+
     def source(self, song_id: str) -> dict:
-        """A song's catalog row, verified against the file as it is now."""
+        """A song's catalog row, verified against the file as it is now. A song
+        with a personal copy stays playable while its own file is unavailable."""
+        link = self.projects.find(song_id) if self.projects is not None else None
+        try:
+            song = self._listed_source(song_id)
+        except ImportFailure:
+            if link is None:
+                raise
+            return personal_source(link)
+        if link is not None and Path(song["path"]) == Path(canonical(link.project)):
+            song["source"] = link.source  # Its own file is gone; the copy is listed instead.
+        return song
+
+    def _listed_source(self, song_id: str) -> dict:
         with self.connect() as db:
             row = db.execute("SELECT s.*,f.path,f.size,f.mtime FROM songs s JOIN files f ON s.file=f.id WHERE s.id=? "
                              "AND EXISTS(SELECT 1 FROM root_files WHERE file=s.file AND present=1)", (song_id,)).fetchone()

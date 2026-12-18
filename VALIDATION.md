@@ -1,5 +1,23 @@
 # Validation
 
+## Native versions and personal copies — 2026-12-18
+
+Run through the real server and review engine with a disposable library and a
+scripted stand-in for Claude.
+
+- `1979_p.psarc` (637 notes): playing made no copy. The first comment took 1.4 s.
+  Version 1 of the copy equals the Rocksmith chart in every time, sustain, technique
+  and slide; version 2 differs in the one note that was edited. After a restart the
+  same library entry and favorite opened the copy. With the pack deleted, the entry
+  stayed and both versions played. A saved version played on its own.
+- A copy of a real ToneLib song with review history (1,209 notes, and a 900-note
+  version 2): converted with both versions, the parent links and the raw notes. All
+  times agree within 2 microseconds. A new edit branched from version 1 as version 3.
+- Every original file kept its SHA-256.
+
+In the browser: version switching at the same moment, highlights for a change of
+technique alone, commenting, revising and saving. Speech input was not tested.
+
 ## BassTab playback — 2026-12-18
 
 A real 7:53 transcription with 1,022 notes was exported to `.basstab` and opened
