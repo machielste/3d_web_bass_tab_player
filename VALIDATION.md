@@ -1,5 +1,17 @@
 # Validation
 
+## Upgrading, portable build and everyday generation — 2026-12-18
+
+- A copy of a real library (6,300 songs, 856 favorites) opened with the new player
+  kept every song id, all details and all favorites. A scan of 7,328 unchanged files
+  took 0.9 s and read only the three new `.basstab` files. Listing took 46 ms
+  and searching 31 ms (median).
+- The portable build lists and plays a ToneLib and a native song without the
+  transcriber beside it, and the Review panel says what is missing.
+- The transcriber's new **Tab Player** job was run with the real models on a folder
+  with a 40-second FLAC and MP3. Both became `.basstab` projects that the reader
+  accepts.
+
 ## AI Overhaul — 2026-12-18
 
 With the real server and engine and a scripted stand-in for Claude: success, no

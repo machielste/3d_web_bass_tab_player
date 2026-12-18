@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import os
 import socket
@@ -34,6 +35,15 @@ def make_fixture(path: Path):
     with zipfile.ZipFile(path, "w") as archive:
         archive.writestr("the_song.dat", score)
         archive.writestr("audio.wav", audio.getvalue())
+
+
+def make_native_fixture(path: Path):
+    """The shared format contract's own example project."""
+    contract = json.loads((Path(__file__).resolve().parents[1] / "tests/fixtures/basstab_contract.json").read_text(encoding="utf-8"))
+    with zipfile.ZipFile(path, "w") as archive:
+        archive.writestr("manifest.json", json.dumps({**contract["manifest"], "title": "Native fixture"}))
+        archive.writestr("score.json", json.dumps(contract["score"]))
+        archive.writestr("audio/original.flac", base64.b64decode(contract["flac_base64"]))
 
 
 def require(condition, message):
@@ -114,6 +124,7 @@ def check_portable(archive: Path, destination: Path, static_names: list[str]):
     songs.mkdir()
     fixture = songs / "portable.song"
     make_fixture(fixture)
+    make_native_fixture(songs / "native.basstab")
     executable = bundle / ("TabPlayer.exe" if os.name == "nt" else "TabPlayer")
 
     with player(executable, working) as request:
@@ -127,10 +138,10 @@ def check_portable(archive: Path, destination: Path, static_names: list[str]):
         require(chart["strings"] == ["E", "A", "D", "G"] and chart["notes"], "Portable song import failed.")
         require(request(chart["audio_url"], headers={"Range": "bytes=0-3"}) == b"RIFF", "Portable audio byte-range serving failed.")
         request("/api/library/folders/add", {"path": str(songs)})
-        wait_for(lambda: request("/api/library/status")["total"] == 1, "library scan")
+        wait_for(lambda: request("/api/library/status")["total"] == 2, "library scan")
         song = request("/api/library/songs?q=Port")["items"][0]
 
-        def job_result(kind):
+        def job_result(kind, song=song):
             key = request("/api/library/" + kind, {"id": song["id"], "client": "portable-check", "selection": 1})["job"]
 
             def ready():
@@ -143,6 +154,12 @@ def check_portable(archive: Path, destination: Path, static_names: list[str]):
         preview = job_result("preview")
         require(request(preview["audio_url"], headers={"Range": "bytes=0-3"}) == b"RIFF", "Bundled decoder preview failed.")
         require(job_result("play")["id"] == chart["id"], "Library playback did not reuse the prepared chart.")
+        native = job_result("play", request("/api/library/songs?format=BassTab")["items"][0])
+        require(native["format"] == "BassTab" and native["notes"][0]["techniques"] == ["slap"], "Native project import failed.")
+        require(request(native["audio_url"], headers={"Range": "bytes=0-3"}) == b"fLaC", "Native recording was not served.")
+        # There is no transcriber beside this copy: everything plays, and editing says what it needs.
+        review = request(f"/api/review/status?song={native['source']}")
+        require(not review["available"] and "transcriber" in review["reason"], "Review did not explain what is missing.")
 
     require((bundle / ".data/library.sqlite3").is_file(), "Library was not saved beside TabPlayer.exe.")
     require((bundle / ".cache/songs" / chart["id"] / "chart.json").is_file(), "Song cache was not saved beside TabPlayer.exe.")
@@ -151,6 +168,6 @@ def check_portable(archive: Path, destination: Path, static_names: list[str]):
     require(not (working / ".data").exists(), "Library depends on the working directory.")
     with player(executable, working) as request:
         status = request("/api/library/status")
-        require(status["total"] == 1 and len(status["roots"]) == 1, "Portable library did not persist across restart.")
+        require(status["total"] == 2 and len(status["roots"]) == 1, "Portable library did not persist across restart.")
         require(request(f"/songs/{chart['id']}/chart.json")["id"] == chart["id"], "Portable chart cache did not persist.")
     print("Portable checks passed: launch, browser assets, import, audio, scan/search, decoder preview and restart.", flush=True)
