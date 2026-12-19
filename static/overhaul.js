@@ -1,4 +1,5 @@
 import { $, node } from './dom.js';
+import { StandingInstructions } from './instructions.js';
 import { formatTime } from './virtual-list.js';
 
 // AI Overhaul: one pass over a whole song, started from the library. The dialog
@@ -85,9 +86,7 @@ export class Overhaul {
     $('overhaul-again').addEventListener('click', () => { this.finished = null; this.show(); });
     $('overhaul-prepare').addEventListener('click', () => this.prepare());
     $('overhaul-publish').addEventListener('click', () => this.publish());
-    $('overhaul-guidance').addEventListener('toggle', () => { if ($('overhaul-guidance').open) this.loadGuidance(); });
-    $('overhaul-guidance-save').addEventListener('click', () => this.saveGuidance($('overhaul-guidance-text').value.trim()));
-    $('overhaul-guidance-reset').addEventListener('click', () => this.saveGuidance(''));
+    this.instructions = new StandingInstructions('overhaul');
     $('overhaul-agent').addEventListener('change', () => this.showAgent());
     this.poll();
   }
@@ -212,7 +211,8 @@ export class Overhaul {
   // Actions
 
   async start() {
-    const job = await this.act($('overhaul-start'), () => {
+    const job = await this.act($('overhaul-start'), async () => {
+      await this.instructions.saveChanges();
       this.message(this.plan.copies_on_edit ? 'Making your copy…' : '');
       return request('overhaul/start', { song: this.song.id, version: Number($('overhaul-version').value), request: $('overhaul-request').value, agent: $('overhaul-agent').value });
     });
@@ -224,30 +224,17 @@ export class Overhaul {
   }
 
   async prepare() {
-    const folder = await this.act($('overhaul-prepare'), () => request('overhaul/prepare', {
-      song: this.song.id, version: Number($('overhaul-version').value), request: $('overhaul-request').value, video: $('overhaul-video').value }));
+    const folder = await this.act($('overhaul-prepare'), async () => {
+      await this.instructions.saveChanges();
+      return request('overhaul/prepare', {
+        song: this.song.id, version: Number($('overhaul-version').value), request: $('overhaul-request').value, video: $('overhaul-video').value });
+    });
     if (folder) this.showPrepared(folder);
   }
 
   async publish() {
     const result = await this.act($('overhaul-publish'), () => request('overhaul/publish', { song: this.song.id, name: $('overhaul-publish').dataset.name }));
     if (result) { this.finished = { state: 'done', result }; await this.reload(); }
-  }
-
-  async loadGuidance() {
-    try { this.showGuidance(await request('guidance?mode=overhaul')); }
-    catch (error) { $('overhaul-guidance-status').textContent = error.message; }
-  }
-
-  showGuidance(guidance, text) {
-    $('overhaul-guidance-text').value = guidance.guidance;
-    $('overhaul-guidance-reset').disabled = guidance.is_default;
-    $('overhaul-guidance-status').textContent = text ?? (guidance.is_default ? 'Using the default instructions.' : 'Your instructions.');
-  }
-
-  async saveGuidance(text) {
-    try { this.showGuidance(await request('guidance', { mode: 'overhaul', text }), text ? 'Saved. Used from the next overhaul on.' : 'Back to the default instructions.'); }
-    catch (error) { $('overhaul-guidance-status').textContent = error.message; }
   }
 
   // Background passes, for every song

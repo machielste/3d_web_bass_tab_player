@@ -363,10 +363,11 @@ class Review:
         return {"available": True, "folder": str(self.outputs), "job": busy,
                 "agents": _agents(self.run("overhaul", "inputs"))}
 
-    def transcribe(self, path: str, tuning: str, style: str, agent: str) -> dict:
+    def transcribe(self, path: str, tuning: str, style: str, agent: str, request: str = "") -> dict:
         """Turn a recording into a new song in the background, then let ``agent`` improve it.
 
-        ``agent`` may be empty for version 1 alone. The page follows the job in :meth:`running`.
+        ``agent`` may be empty for version 1 alone; ``request`` steers its pass, as in an
+        AI Overhaul. The page follows the job in :meth:`running`.
         """
         if self.engine is None or self.outputs is None:
             raise ImportFailure("The bass transcriber was not found next to the player.")
@@ -377,8 +378,12 @@ class Review:
             raise ImportFailure("Choose an MP3, FLAC, WAV, Ogg or M4A recording.")
         if tuning not in TUNINGS or style not in STYLES or agent not in ("", *AGENTS):
             raise ImportFailure("Choose a bass tuning, a fingering style and an agent.")
+        request = request.strip()
+        if request and not agent:
+            raise ImportFailure("A request is for the AI pass. Choose Astra or Claude to follow it.")
         command = ["transcribe", str(recording), "--output-root", str(self.outputs), "--tuning", tuning,
-                   "--fingering-profile", style, *(["--overhaul", agent] if agent else [])]
+                   "--fingering-profile", style, *(["--overhaul", agent] if agent else []),
+                   *([f"--request={request}"] if request else [])]
         with self.lock:
             if any(job["mode"] == "transcribe" and job["state"] == "running" for job in self.jobs.values()):
                 raise ImportFailure("A song is already being transcribed. Wait for it to finish first.")

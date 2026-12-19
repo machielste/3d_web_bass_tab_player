@@ -56,7 +56,7 @@ if args[0] == "overhaul" and args[1] == "inputs":
 if args[0] == "transcribe":
     print(json.dumps({"event": "progress", "message": "Separating bass (3%)"}), flush=True)
     folder = Path(option("--output-root")) / (Path(args[1]).stem + "." + option("--tuning"))
-    folder.mkdir(parents=True)
+    folder.mkdir(parents=True, exist_ok=True)
     project = folder / (Path(args[1]).stem + ".basstab")
     shutil.copyfile(here.with_name("native.basstab"), project)
     print(json.dumps({"event": "project", "path": str(project)}), flush=True)
@@ -466,6 +466,9 @@ class ReviewBridgeTests(unittest.TestCase):
         drop_d = self.wait(review, review.transcribe(str(recording), "DADG", "combined", "")["id"])
         self.assertEqual(drop_d["state"], "done")
         self.assertEqual(self.calls()[-1][-4:], ["--tuning", "DADG", "--fingering-profile", "combined"])
+        steered = review.transcribe(str(recording), "EADG", "balanced", "claude", " -The intro is slapped. ")
+        self.assertEqual(self.wait(review, steered["id"])["state"], "done")
+        self.assertEqual(self.calls()[-1][-3:], ["--overhaul", "claude", "--request=-The intro is slapped."])
 
     def test_one_transcription_at_a_time_and_it_can_be_stopped(self):
         review, recording, _ = self.transcriber()
@@ -497,6 +500,8 @@ class ReviewBridgeTests(unittest.TestCase):
                 (str(recording), "EADG", "combined", "gemini", "bass tuning")):
             with self.assertRaisesRegex(ImportFailure, reason):
                 review.transcribe(path, tuning, style, agent)
+        with self.assertRaisesRegex(ImportFailure, "for the AI pass"):
+            review.transcribe(str(recording), "EADG", "combined", "", "The intro is slapped.")
         self.assertEqual(review.running(), [])
         self.assertFalse(Review(None, None).transcription_plan()["available"])
         self.assertFalse(Review(None, self.review.engine).transcription_plan()["available"])

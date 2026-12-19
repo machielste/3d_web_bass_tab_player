@@ -125,6 +125,11 @@
       <div class="folder-input"><input id="transcribe-path" placeholder="C:\Music\song.mp3" autocomplete="off" required><button id="transcribe-browse" class="secondary-button" type="button">Browse…</button></div>
       <div class="overhaul-row"><label for="transcribe-tuning">Bass</label><select id="transcribe-tuning"><option value="EADG">4-string (EADG)</option><option value="DADG">4-string drop D (DADG)</option><option value="BEADG">5-string (BEADG)</option></select><select id="transcribe-style" aria-label="Fingering style"><option value="combined">Combined</option><option value="balanced">Balanced</option><option value="avoid_open">Punish open strings</option></select></div>
       <div class="overhaul-row"><label for="transcribe-agent">Then</label><select id="transcribe-agent"></select></div>
+      <div id="transcribe-steering">
+        <label for="transcribe-request">Anything to pay attention to? <span class="muted">Optional</span></label>
+        <textarea id="transcribe-request" rows="3" maxlength="4000" placeholder="e.g. The intro is slapped. Keep the solo as it is."></textarea>
+        <details id="transcribe-guidance"><summary>Standing instructions for every overhaul</summary><textarea id="transcribe-guidance-text" rows="7" aria-label="Standing instructions for overhauls"></textarea><div class="guidance-actions"><button id="transcribe-guidance-reset" class="text-button" type="button">Reset to default</button><button id="transcribe-guidance-save" class="secondary-button" type="button">Save</button></div><p id="transcribe-guidance-status" class="muted" role="status"></p></details>
+      </div>
       <p id="transcribe-note" class="muted"></p>
       <div class="overhaul-actions"><span id="transcribe-folder" class="muted"></span><button id="transcribe-start" class="open-button" type="submit">Transcribe</button></div>
     </form>

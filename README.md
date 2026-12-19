@@ -248,7 +248,8 @@ which you can click to hear. Comment on the result as on any other version. Note
 asked for in comments are never changed by an overhaul.
 
 **Standing instructions for every overhaul** are separate from the instructions for
-comment passes. **Use another agent that can hear or watch** writes a folder with the
+comment passes. New transcription shows and edits the same ones. Edits you have not
+saved yet are saved when you start a pass. **Use another agent that can hear or watch** writes a folder with the
 score, the recording and instructions instead. Nothing is sent; give the folder to
 the agent yourself, and choose **Read the result** when it has edited `score.txt`.
 
@@ -258,9 +259,11 @@ the agent yourself, and choose **Read the result** when it has edited `score.txt
 the library yet (MP3, FLAC, WAV, Ogg or M4A) into a new song. Choose the file, the
 bass (4-string EADG, 4-string drop D DADG or 5-string BEADG) and a fingering style
 (4-string EADG Combined by default), and what follows:
-an AI Overhaul by Astra or Claude, or nothing. MuScriptor transcribes the bass on the
+an AI Overhaul by Astra or Claude, or nothing. With an AI Overhaul, the dialog also
+offers **Anything to pay attention to?** and the standing instructions for every
+overhaul, as the AI Overhaul dialog does. MuScriptor transcribes the bass on the
 graphics card as version 1, in a new folder under the transcriber's `outputs`; the
-overhaul then makes version 2. The new song appears in the library, and the
+overhaul then makes version 2, following your request. The new song appears in the library, and the
 transcriber's `outputs` folder is added to it if it is not there yet.
 
 It runs in the background like an overhaul, with its progress at the top of the
