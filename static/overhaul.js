@@ -1,3 +1,4 @@
+import { CoverVideo, coverNote } from './cover-video.js';
 import { $, node } from './dom.js';
 import { StandingInstructions } from './instructions.js';
 import { formatTime } from './virtual-list.js';
@@ -87,6 +88,9 @@ export class Overhaul {
     $('overhaul-prepare').addEventListener('click', () => this.prepare());
     $('overhaul-publish').addEventListener('click', () => this.publish());
     this.instructions = new StandingInstructions('overhaul');
+    this.video = new CoverVideo('overhaul', text => this.message(text));
+    // A native picker left open would outlive the dialog that asked for it.
+    dialog.addEventListener('close', () => request('transcribe/pick/cancel', {}).catch(() => {}));
     $('overhaul-agent').addEventListener('change', () => this.showAgent());
     this.poll();
   }
@@ -163,6 +167,7 @@ export class Overhaul {
     list('overhaul-sent', true); list('overhaul-kept', false);
     $('overhaul-sent-title').textContent = `Sent to ${agent?.name ?? 'the agent'}`;
     $('overhaul-hearing').textContent = agentNote(agent);
+    $('overhaul-video-note').textContent = coverNote(agent);
     $('overhaul-usage').textContent = agent ? `Uses your ${agent.usage} usage.${minutes ? ` The last one for this song took ${minutes} minutes.` : ' A whole song can take many minutes.'}` : '';
     $('overhaul-start').disabled = !agent?.available;
   }
@@ -214,7 +219,8 @@ export class Overhaul {
     const job = await this.act($('overhaul-start'), async () => {
       await this.instructions.saveChanges();
       this.message(this.plan.copies_on_edit ? 'Making your copy…' : '');
-      return request('overhaul/start', { song: this.song.id, version: Number($('overhaul-version').value), request: $('overhaul-request').value, agent: $('overhaul-agent').value });
+      return request('overhaul/start', { song: this.song.id, version: Number($('overhaul-version').value), request: $('overhaul-request').value,
+        agent: $('overhaul-agent').value, video: this.agent()?.watches ? this.video.path() : '' });
     });
     if (!job) return;
     this.message('');
@@ -227,7 +233,7 @@ export class Overhaul {
     const folder = await this.act($('overhaul-prepare'), async () => {
       await this.instructions.saveChanges();
       return request('overhaul/prepare', {
-        song: this.song.id, version: Number($('overhaul-version').value), request: $('overhaul-request').value, video: $('overhaul-video').value });
+        song: this.song.id, version: Number($('overhaul-version').value), request: $('overhaul-request').value, video: this.video.path() });
     });
     if (folder) this.showPrepared(folder);
   }

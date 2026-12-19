@@ -233,9 +233,16 @@ on this computer before anything starts.
 
 - **GPT-6.3 Astra** (the default, through the Codex CLI) hears excerpts of the
   recording and the bass stem that it chooses, and measures the rest. A whole song
-  takes about 5–10 minutes.
+  takes about 5–10 minutes. Give it a **Cover video**, a YouTube link or a file (MP4,
+  MKV, WebM, MOV, M4V or AVI; **Browse…** or paste the path), and it also looks at
+  stills it takes from the video. A link is downloaded on this computer for the pass,
+  at up to 1080p with the highest frame rate available; see the transcriber's README
+  for what that needs. That helps with fingering in the tricky parts of a hard song
+  when the cover clearly shows the player's hands; for an obvious part it adds little.
+  The stills are sent like the excerpts, and the pass's copy of the video is deleted
+  afterwards.
 - **Claude** reads the notes and numbers measured from the recording. It can
-  neither hear nor watch.
+  neither hear nor watch, so its pass leaves a cover video out.
 
 Either makes mistakes, so check the result by playing it.
 
@@ -261,7 +268,7 @@ bass (4-string EADG, 4-string drop D DADG or 5-string BEADG) and a fingering sty
 (4-string EADG Combined by default), and what follows:
 an AI Overhaul by Astra or Claude, or nothing. With an AI Overhaul, the dialog also
 offers **Anything to pay attention to?** and the standing instructions for every
-overhaul, as the AI Overhaul dialog does. MuScriptor transcribes the bass on the
+overhaul, and for Astra a cover video, as the AI Overhaul dialog does. MuScriptor transcribes the bass on the
 graphics card as version 1, in a new folder under the transcriber's `outputs`; the
 overhaul then makes version 2, following your request. The new song appears in the library, and the
 transcriber's `outputs` folder is added to it if it is not there yet.

@@ -218,7 +218,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/review/transcribe":
             job = review.transcribe(str(body.get("path", "")), str(body.get("tuning", "")),
                                     str(body.get("style", "")), str(body.get("agent", "")),
-                                    str(body.get("request", "")))
+                                    str(body.get("request", "")), str(body.get("video", "")))
             self.list_transcriptions()
             return self.json(job)
         if path == "/api/review/transcribe/cancel":
@@ -227,12 +227,17 @@ class Handler(BaseHTTPRequestHandler):
             if os.name != "nt":
                 raise ImportFailure("Paste the recording's path; this system has no file picker here.")
             return self.json(self.pick("pick_recording.ps1", "file"))
+        if path == "/api/review/video/pick":
+            if os.name != "nt":
+                raise ImportFailure("Paste the video's path; this system has no file picker here.")
+            return self.json(self.pick("pick_recording.ps1", "video", "-Kind", "video"))
         if path == "/api/review/transcribe/pick/cancel":
             self.server.stop_picker()
             return self.json({"ok": True})
         request = str(body.get("request", ""))
         if path == "/api/review/overhaul/start":
-            return self.json(review.overhaul(song, version, request, str(body.get("agent", "astra"))))
+            return self.json(review.overhaul(song, version, request, str(body.get("agent", "astra")),
+                                             str(body.get("video", ""))))
         if path == "/api/review/overhaul/prepare":
             return self.json(review.prepare_overhaul(song, version, request, str(body.get("video", ""))))
         if path == "/api/review/overhaul/publish":
@@ -257,7 +262,7 @@ class Handler(BaseHTTPRequestHandler):
             raise ImportFailure("The library request is invalid.") from None
         return body
 
-    def pick(self, script_name: str, what: str) -> dict:
+    def pick(self, script_name: str, what: str, *arguments: str) -> dict:
         """Show a native Windows folder or file dialog. The GUI runs on an STA thread
         in a child process, so request threads never own GUI objects or block
         other requests."""
@@ -266,7 +271,8 @@ class Handler(BaseHTTPRequestHandler):
             raise ImportFailure("A picker is already open.")
         try:
             script = RESOURCE_ROOT / "scripts" / script_name
-            command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(script)]
+            command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(script),
+                       *arguments]
             process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
             server.picker_process = process
             try:

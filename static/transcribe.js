@@ -1,3 +1,4 @@
+import { CoverVideo, coverNote } from './cover-video.js';
 import { $, node } from './dom.js';
 import { StandingInstructions } from './instructions.js';
 import { agentNote, agentOptions, transcriptionOutcome } from './overhaul.js';
@@ -19,10 +20,10 @@ async function request(path, body) {
 export const TUNINGS = ['EADG', 'DADG', 'BEADG'];
 
 // What the dialog asks the engine for. Four-string EADG, Combined is the default.
-// The request steers the AI pass, so it goes only with an agent.
-export function transcriptionRequest({ path, tuning, style, agent, request }) {
+// The request and cover video steer the AI pass, so they go only with an agent.
+export function transcriptionRequest({ path, tuning, style, agent, request, video }) {
   return { path: path.trim().replace(/^"|"$/g, ''), tuning: TUNINGS.includes(tuning) ? tuning : 'EADG', style: style || 'combined',
-    agent: agent || '', request: agent ? (request ?? '').trim() : '' };
+    agent: agent || '', request: agent ? (request ?? '').trim() : '', video: agent ? (video ?? '').trim().replace(/^"|"$/g, '') : '' };
 }
 
 // The "Then" choices: the agents that can make version 2, or nothing.
@@ -44,6 +45,7 @@ export class NewSong {
     $('transcribe-browse').addEventListener('click', () => this.browse());
     $('transcribe-agent').addEventListener('change', () => this.showAgent());
     this.instructions = new StandingInstructions('transcribe');
+    this.video = new CoverVideo('transcribe', text => this.message(text));
     $('transcribe-cancel').addEventListener('click', () => this.cancel());
     $('transcribe-again').addEventListener('click', () => { this.job = null; this.show(); });
     $('transcribe-play').addEventListener('click', () => this.listen());
@@ -92,6 +94,8 @@ export class NewSong {
   showAgent() {
     const agent = this.agent();
     $('transcribe-steering').hidden = !agent;
+    $('transcribe-cover').hidden = !agent?.watches;
+    $('transcribe-video-note').textContent = agent?.watches ? coverNote(agent) : '';
     $('transcribe-note').textContent = agent
       ? `Transcribing takes a few minutes on the graphics card. Then ${agentNote(agent)} It uses your ${agent.usage} usage.`
       : 'Transcribing takes a few minutes on the graphics card.';
@@ -125,8 +129,9 @@ export class NewSong {
       if (this.agent()) await this.instructions.saveChanges();
       this.job = await request('transcribe', transcriptionRequest({
         path: $('transcribe-path').value, tuning: $('transcribe-tuning').value, style: $('transcribe-style').value,
-        agent: $('transcribe-agent').value, request: $('transcribe-request').value }));
-      $('transcribe-request').value = ''; // It was about this recording.
+        agent: $('transcribe-agent').value, request: $('transcribe-request').value,
+        video: this.agent()?.watches ? this.video.path() : '' }));
+      $('transcribe-request').value = ''; this.video.clear(); // They were about this recording.
       this.show();
       this.overhaul.refreshJobs();
     } catch (error) { this.message(error.message); }

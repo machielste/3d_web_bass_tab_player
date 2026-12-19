@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -45,6 +46,8 @@ from .rocksmith import NO_WINDOW
 
 ENGINE_ENV = "TAB_PLAYER_TRANSCRIBER"
 RECORDINGS = (".mp3", ".flac", ".wav", ".ogg", ".m4a")
+VIDEOS = (".mp4", ".mkv", ".webm", ".mov", ".m4v", ".avi")
+VIDEO_LINK = re.compile(r"https?://\S+")  # Downloaded by the transcriber, for example from YouTube.
 STYLES = ("combined", "balanced", "avoid_open")
 TUNINGS = ("EADG", "DADG", "BEADG")  # Open strings, low to high; DADG is four-string drop D.
 AGENTS = ("astra", "claude")
@@ -320,22 +323,23 @@ class Review:
                 "last_minutes": round(past[-1]["usage"]["duration_ms"] / 60000, 1) if past else None,
                 "prepared": self._prepared(project)}
 
-    def overhaul(self, source_id: str, version: int, request: str, agent: str = "astra") -> dict:
-        """Start a whole-song pass in the background."""
+    def overhaul(self, source_id: str, version: int, request: str, agent: str = "astra", video: str = "") -> dict:
+        """Start a whole-song pass in the background. ``video`` is a cover for Astra to look at."""
         if self.engine is None:
             raise ImportFailure("The bass transcriber was not found next to the player.")
         if agent not in AGENTS:
             raise ImportFailure("Choose Astra or Claude for the overhaul.")
+        cover = _cover(video, agent)
         source = self.source(source_id)
         project = self._native(source)
         return self._start(project, version, "overhaul", "run", str(project), "--version", str(version),
-                           f"--request={request}", f"--agent={agent}", source=source)
+                           f"--request={request}", f"--agent={agent}", *cover, source=source)
 
     def prepare_overhaul(self, source_id: str, version: int, request: str, video: str) -> dict:
         """Write a folder with the score, the recording and a prompt for an agent in another app."""
         project = self._native(self.source(source_id))
-        arguments = ["--video", video.strip().strip('"')] if video.strip() else []
-        result = self.run("overhaul", "prepare", str(project), "--version", str(version), f"--request={request}", *arguments)
+        result = self.run("overhaul", "prepare", str(project), "--version", str(version), f"--request={request}",
+                          *_cover(video))
         return {"folder": result["folder"], "name": Path(result["folder"]).name}
 
     def publish_overhaul(self, source_id: str, name: str) -> dict:
@@ -363,11 +367,11 @@ class Review:
         return {"available": True, "folder": str(self.outputs), "job": busy,
                 "agents": _agents(self.run("overhaul", "inputs"))}
 
-    def transcribe(self, path: str, tuning: str, style: str, agent: str, request: str = "") -> dict:
+    def transcribe(self, path: str, tuning: str, style: str, agent: str, request: str = "", video: str = "") -> dict:
         """Turn a recording into a new song in the background, then let ``agent`` improve it.
 
-        ``agent`` may be empty for version 1 alone; ``request`` steers its pass, as in an
-        AI Overhaul. The page follows the job in :meth:`running`.
+        ``agent`` may be empty for version 1 alone; ``request`` and, for Astra, ``video`` steer
+        its pass, as in an AI Overhaul. The page follows the job in :meth:`running`.
         """
         if self.engine is None or self.outputs is None:
             raise ImportFailure("The bass transcriber was not found next to the player.")
@@ -381,9 +385,10 @@ class Review:
         request = request.strip()
         if request and not agent:
             raise ImportFailure("A request is for the AI pass. Choose Astra or Claude to follow it.")
+        cover = _cover(video, agent or "none")
         command = ["transcribe", str(recording), "--output-root", str(self.outputs), "--tuning", tuning,
                    "--fingering-profile", style, *(["--overhaul", agent] if agent else []),
-                   *([f"--request={request}"] if request else [])]
+                   *([f"--request={request}"] if request else []), *cover]
         with self.lock:
             if any(job["mode"] == "transcribe" and job["state"] == "running" for job in self.jobs.values()):
                 raise ImportFailure("A song is already being transcribed. Wait for it to finish first.")
@@ -565,6 +570,26 @@ class Review:
             # What the first edit will do, so that the page can say so beforehand.
             "copies_on_edit": project is None or (link is None and project.suffix.lower() == ".song"),
         }
+
+
+def _cover(video: str, agent: str = "") -> list[str]:
+    """The command line's arguments for a cover video, a file or a link, which may be left out.
+
+    Only Astra can watch one; ``agent`` is empty for a folder that goes to another app.
+    """
+    video = video.strip().strip('"')
+    if not video:
+        return []
+    if agent and agent != "astra":
+        raise ImportFailure("Only Astra can watch a video. Choose Astra, or leave the video out.")
+    if VIDEO_LINK.fullmatch(video):
+        return ["--video", video]
+    path = Path(video)
+    if not path.is_absolute() or not path.is_file():
+        raise ImportFailure("Choose a cover video on this computer, or paste a link to one.")
+    if path.suffix.lower() not in VIDEOS:
+        raise ImportFailure("Choose an MP4, MKV, WebM, MOV, M4V or AVI video.")
+    return ["--video", str(path)]
 
 
 def _public(job: dict) -> dict:

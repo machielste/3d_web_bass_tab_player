@@ -430,6 +430,28 @@ class ReviewBridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ImportFailure, "Astra or Claude"):
             self.review.overhaul(source_id, 1, "", "gemini")
 
+    def test_only_astra_gets_a_cover_video_and_only_a_real_one(self):
+        _, source_id = self.add("music/Native.basstab")
+        video = self.base / "Stay cover.MP4"
+        video.write_bytes(b"frames")
+        self.review.overhaul(source_id, 1, "", "astra", f' "{video}" ')
+        self.assertEqual(self.calls_until(1)[0][-3:], ["--agent=astra", "--video", str(video)])
+        self.finish(source_id)
+        link = "https://www.youtube.com/watch?v=cover123"
+        self.review.overhaul(source_id, 1, "", "astra", f" {link} ")
+        self.assertEqual(self.calls_until(2)[1][-2:], ["--video", link])  # The transcriber downloads it.
+        self.finish(source_id)
+        with self.assertRaisesRegex(ImportFailure, "Only Astra"):
+            self.review.overhaul(source_id, 1, "", "claude", link)
+        (self.base / "notes.txt").write_text("x")
+        for agent, path, reason in (("claude", str(video), "Only Astra"),
+                                    ("astra", str(self.base / "gone.mp4"), "on this computer"),
+                                    ("astra", "cover.mp4", "on this computer"),
+                                    ("astra", "www.youtube.com/watch?v=cover123", "paste a link"),
+                                    ("astra", str(self.base / "notes.txt"), "MP4, MKV")):
+            with self.assertRaisesRegex(ImportFailure, reason):
+                self.review.overhaul(source_id, 1, "", agent, path)
+
     # New songs from recordings
 
     def transcriber(self):
@@ -469,6 +491,11 @@ class ReviewBridgeTests(unittest.TestCase):
         steered = review.transcribe(str(recording), "EADG", "balanced", "claude", " -The intro is slapped. ")
         self.assertEqual(self.wait(review, steered["id"])["state"], "done")
         self.assertEqual(self.calls()[-1][-3:], ["--overhaul", "claude", "--request=-The intro is slapped."])
+        video = self.base / "cover.mp4"
+        video.write_bytes(b"frames")
+        watched = review.transcribe(str(recording), "EADG", "combined", "astra", "", str(video))
+        self.assertEqual(self.wait(review, watched["id"])["state"], "done")
+        self.assertEqual(self.calls()[-1][-4:], ["--overhaul", "astra", "--video", str(video)])
 
     def test_one_transcription_at_a_time_and_it_can_be_stopped(self):
         review, recording, _ = self.transcriber()
@@ -502,14 +529,20 @@ class ReviewBridgeTests(unittest.TestCase):
                 review.transcribe(path, tuning, style, agent)
         with self.assertRaisesRegex(ImportFailure, "for the AI pass"):
             review.transcribe(str(recording), "EADG", "combined", "", "The intro is slapped.")
+        (self.base / "cover.mp4").write_bytes(b"frames")
+        for agent in ("", "claude"):
+            with self.assertRaisesRegex(ImportFailure, "Only Astra"):
+                review.transcribe(str(recording), "EADG", "combined", agent, "", str(self.base / "cover.mp4"))
         self.assertEqual(review.running(), [])
         self.assertFalse(Review(None, None).transcription_plan()["available"])
         self.assertFalse(Review(None, self.review.engine).transcription_plan()["available"])
 
     def test_a_folder_for_another_agent_comes_back_by_name_only(self):
         _, source_id = self.add("music/Native.basstab")
-        folder = self.review.prepare_overhaul(source_id, 1, "", ' "C:\\Videos\\cover.mp4" ')
-        self.assertEqual(self.calls()[-1][-2:], ["--video", "C:\\Videos\\cover.mp4"])
+        video = self.base / "cover.mp4"
+        video.write_bytes(b"frames")
+        folder = self.review.prepare_overhaul(source_id, 1, "", f' "{video}" ')
+        self.assertEqual(self.calls()[-1][-2:], ["--video", str(video)])
         self.assertEqual([item["name"] for item in self.review.overhaul_plan(source_id)["prepared"]], [folder["name"]])
         self.assertEqual(self.review.publish_overhaul(source_id, folder["name"])["version"], 4)
         for name in ("..", "../../elsewhere", "", "overhaul-2"):
