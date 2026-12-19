@@ -36,6 +36,13 @@ class LibraryTests(unittest.TestCase):
         self.library.close()
         self.temp.cleanup()
 
+    def test_a_folder_is_covered_by_itself_or_a_parent_folder(self):
+        self.assertFalse(self.library.covers(self.folder))
+        self.library.add_root(str(self.base))
+        self.assertTrue(self.library.covers(self.folder / "new run"))
+        self.assertTrue(self.library.covers(self.base))
+        self.assertFalse(self.library.covers(self.base.parent))
+
     def test_metadata_only_and_incremental_scan_survive_restart(self):
         self.library.add_root(str(self.folder))
         with patch('tabplayer.scanner.read_metadata', wraps=read_metadata) as reader:

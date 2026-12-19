@@ -3,6 +3,7 @@ import { $, node, fileName } from './dom.js';
 import { Overhaul } from './overhaul.js';
 import { SongFolders } from './song-folders.js';
 import { SongPreview } from './song-preview.js';
+import { NewSong } from './transcribe.js';
 import { cover, createRow, updateRow } from './song-row.js';
 import { visibleRange, liveSong, ROW_HEIGHT, PAGE_SIZE, formatTime } from './virtual-list.js';
 
@@ -43,6 +44,7 @@ export class SongLibrary {
     });
     this.overhaul = new Overhaul({ play: (song, seconds) => { this.stopPreview(); this.onPlay(song, seconds); } });
     this.overhaul.findSong = id => [...this.pages.values()].flat().find(song => song?.id === id);
+    this.newSong = new NewSong({ overhaul: this.overhaul, play: song => { this.stopPreview(); this.onPlay(song); } });
     this.listen();
     this.refresh(); this.pollStatus();
   }

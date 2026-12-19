@@ -13,7 +13,7 @@ from .catalog import Library
 from .media import MediaJobs, remove_leftovers
 from .paths import DECODER, STATE_ROOT
 from .projects import STAGING_PREFIX, Projects, Source
-from .review import Review, find_engine
+from .review import Review, find_engine, find_outputs
 from .web import LocalServer
 
 
@@ -53,7 +53,8 @@ def main():
     remove_leftovers(projects.root, STAGING_PREFIX + "*")
     server.library = Library(STATE_ROOT / ".data/library.sqlite3", STATE_ROOT / ".cache/library", projects)
     server.review = Review(charts.prepare, find_engine(), prepare_version=charts.prepare_version,
-                           projects=projects, locate=server.library.locate)
+                           projects=projects, locate=server.library.locate, outputs=find_outputs(),
+                           on_new_song=server.library.rescan)
     if source:
         server.review.register(source)
     server.jobs = MediaJobs(server.library, charts.prepare, charts.CACHE, DECODER, on_play=server.review.opened)

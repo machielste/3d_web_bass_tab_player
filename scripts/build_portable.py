@@ -131,6 +131,7 @@ def main():
               for name in ("LineSegments2.js", "LineSegmentsGeometry.js", "LineMaterial.js")],
             (ROOT / ".tools/vgmstream", ".tools/vgmstream"),
             (ROOT / "scripts/pick_folder.ps1", "scripts"),
+            (ROOT / "scripts/pick_recording.ps1", "scripts"),
         ]
         for source, destination in assets:
             command.extend(("--add-data", f"{source}:{destination}"))

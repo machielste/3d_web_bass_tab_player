@@ -227,11 +227,17 @@ Library scans skip `.review` folders and personal copies.
 ### AI Overhaul
 
 **AI Overhaul…**, below **Play song** in the library, goes over a whole song without
-comments and adds a new version. Choose the version to start from and, if you like,
-say what to pay attention to. The dialog lists what is sent to Claude and what stays
-on this computer before anything starts. Claude reads the notes and numbers
-measured from the recording. It can neither hear nor watch, so check the result by
-playing it.
+comments and adds a new version. Choose who does it, the version to start from and,
+if you like, what to pay attention to. The dialog lists what is sent and what stays
+on this computer before anything starts.
+
+- **GPT-6.3 Astra** (the default, through the Codex CLI) hears excerpts of the
+  recording and the bass stem that it chooses, and measures the rest. A whole song
+  takes about 5–10 minutes.
+- **Claude** reads the notes and numbers measured from the recording. It can
+  neither hear nor watch.
+
+Either makes mistakes, so check the result by playing it.
 
 The pass runs in the background. Close the dialog and play something else; a line at
 the top of the library shows its progress and result. Each song has at most one pass
@@ -246,6 +252,21 @@ comment passes. **Use another agent that can hear or watch** writes a folder wit
 score, the recording and instructions instead. Nothing is sent; give the folder to
 the agent yourself, and choose **Read the result** when it has edited `score.txt`.
 
+### New transcription
+
+**＋ New transcription** at the top of the library turns a recording that is not in
+the library yet (MP3, FLAC, WAV, Ogg or M4A) into a new song. Choose the file, four
+or five strings and a fingering style (4-string Combined by default), and what follows:
+an AI Overhaul by Astra or Claude, or nothing. MuScriptor transcribes the bass on the
+graphics card as version 1, in a new folder under the transcriber's `outputs`; the
+overhaul then makes version 2. The new song appears in the library, and the
+transcriber's `outputs` folder is added to it if it is not there yet.
+
+It runs in the background like an overhaul, with its progress at the top of the
+library. One transcription runs at a time. **Cancel** stops it; once version 1
+exists, only the AI pass stops and the song stays. When it is done, **Play** opens
+the newest version and **What changed** shows the overhaul's report.
+
 Requirements:
 
 - The transcriber project beside this one (`..\transcriber_v3`) with its `.venv`.
@@ -254,6 +275,10 @@ Requirements:
 - Claude Code (`claude`) installed and signed in. Each pass uses your normal
   Claude usage. A local fix takes under a minute, a whole-song request a few
   minutes.
+- For Astra: the Codex CLI (`codex`) installed and signed in with ChatGPT. Each
+  overhaul uses your ChatGPT plan's Codex usage; a whole song has taken about 5% of
+  a five-hour window on the $20 plan.
+- For **New transcription**: the transcriber's models and a CUDA graphics card.
 - Chrome or Edge, with microphone access allowed for the player, for spoken
   comments. Typing always works.
 - FFmpeg, to make a personal copy.
@@ -261,10 +286,12 @@ Requirements:
   library to review them.
 
 Privacy: nothing is sent while you play, search, import or make a copy. Spoken comments are recognised by the browser's speech service, which
-is online in Chrome and Edge. During a pass, the comment text, the surrounding
+is online in Chrome and Edge. During a Claude pass, the comment text, the surrounding
 notes and numbers measured from the bass stem are sent to Anthropic through
-Claude Code. Audio files are never uploaded. The transcriber README describes
-the engine, the edit rules and the session files.
+Claude Code; no audio is uploaded. During an Astra overhaul, the score and the
+excerpts of the recording and bass stem that Astra listens to are sent to OpenAI
+through the Codex CLI. The transcriber README describes the engine, the edit rules
+and the session files.
 
 ## Project layout
 
@@ -282,7 +309,8 @@ the engine, the edit rules and the session files.
   - `library.js` with `song-row.js`, `song-preview.js`, `song-folders.js`,
     `virtual-list.js`, `api.js` (library view)
   - `review.js` (comments, speech input, versions and change highlights)
-  - `overhaul.js` (whole-song passes and the background job line)
+  - `overhaul.js` (whole-song passes and the background job line),
+    `transcribe.js` (new songs from recordings)
   - `render-loop.js`, `playback-clock.js`, `render-resolution.js`,
     `render-stats.js`, `frame-diagnostics.js` (frame pacing and diagnostics)
 - `tests/` — Python (`unittest`) and JavaScript (`node --test`) suites.

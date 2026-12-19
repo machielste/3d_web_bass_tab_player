@@ -12,6 +12,12 @@ project's own environment. The original file is never changed:
 
 An AI Overhaul goes over a whole song without comments. It runs as the same kind
 of background pass, so a song has at most one, and other songs stay playable.
+GPT-6.3 Astra (through the Codex CLI) hears the recording; Claude reads the score
+and numbers measured from it.
+
+A new song starts from a recording: the engine transcribes it into a new folder of
+the transcriber's outputs, which is version 1, and can then let an agent make
+version 2. One transcription runs at a time, because it uses the graphics card.
 
 The browser refers to a song by its source id, which is its library id, and to a
 version by number. The server only resolves songs it opened itself or that the
@@ -38,6 +44,9 @@ from .projects import Link, Projects, Source, safe_name, sha256
 from .rocksmith import NO_WINDOW
 
 ENGINE_ENV = "TAB_PLAYER_TRANSCRIBER"
+RECORDINGS = (".mp3", ".flac", ".wav", ".ogg", ".m4a")
+STYLES = ("combined", "balanced", "avoid_open")
+AGENTS = ("astra", "claude")
 SESSION_SUFFIX = ".review"
 COMMAND_TIMEOUT = 120
 HEARTBEAT_STALE_SECONDS = 90
@@ -50,14 +59,38 @@ LIMITS = {".psarc": ["Every sustained string of a chord has the chord's longest 
                      "Vibrato, tapping, hammer-ons and pull-offs are not read"]}
 
 
-def find_engine() -> list[str] | None:
-    """The command that runs the review engine, or None when it is not installed."""
+def engine_root() -> Path | None:
+    """The transcriber project, when it is installed beside the player or configured."""
     configured = os.environ.get(ENGINE_ENV)
     root = Path(configured) if configured else RESOURCE_ROOT.parent / "transcriber_v3"
     python = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if python.is_file() and (root / "src/bass_transcriber/review/__main__.py").is_file():
-        return [str(python), "-m", "bass_transcriber.review"]
+        return root
     return None
+
+
+def find_engine() -> list[str] | None:
+    """The command that runs the review engine, or None when it is not installed."""
+    root = engine_root()
+    if root is None:
+        return None
+    python = root / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return [str(python), "-m", "bass_transcriber.review"]
+
+
+def find_outputs() -> Path | None:
+    """Where new transcriptions go: the transcriber's own outputs folder."""
+    root = engine_root()
+    return root / "outputs" if root is not None else None
+
+
+def kill_tree(process: subprocess.Popen) -> None:
+    """Stop a process and everything it started, such as the models or Codex."""
+    if os.name == "nt":
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(process.pid)], capture_output=True,
+                       creationflags=NO_WINDOW, check=False)
+    if process.poll() is None:
+        process.kill()
 
 
 def session_dir(song: Path) -> Path:
@@ -86,9 +119,13 @@ class Review:
     """Songs by source id, engine calls and background AI passes."""
 
     def __init__(self, prepare: Callable, engine: list[str] | None = None, *, prepare_version: Callable | None = None,
-                 projects: Projects | None = None, locate: Callable[[str], Source | None] = lambda source_id: None):
+                 projects: Projects | None = None, locate: Callable[[str], Source | None] = lambda source_id: None,
+                 outputs: Path | None = None, on_new_song: Callable[[], None] = lambda: None):
         self.prepare, self.prepare_version = prepare, prepare_version
         self.engine = engine
+        self.outputs = outputs  # Where new transcriptions go; None when there is no transcriber.
+        self.on_new_song = on_new_song  # Lets the library pick up a new project.
+        self.processes: dict[str, subprocess.Popen] = {}  # Running engine commands by job id.
         self.projects = projects or Projects(Path(tempfile.gettempdir()) / "tab-player-no-projects")
         self.locate = locate  # Finds a library song that was not opened since the server started.
         self.sources: dict[str, Source] = {}
@@ -276,19 +313,22 @@ class Review:
         session = state["session"] or {}
         versions = session.get("versions") or [{"number": 1, "summary": ""}]
         past = [v for v in versions if v.get("mode") == "overhaul" and v.get("usage", {}).get("duration_ms")]
-        return {**state, "title": source.title, "inputs": self.run("overhaul", "inputs", str(project or source.path))["inputs"],
-                "versions": versions, "runner": "Claude Code",
+        given = self.run("overhaul", "inputs", str(project or source.path))
+        return {**state, "title": source.title, "inputs": given["inputs"], "agents": _agents(given),
+                "versions": versions,
                 "last_minutes": round(past[-1]["usage"]["duration_ms"] / 60000, 1) if past else None,
                 "prepared": self._prepared(project)}
 
-    def overhaul(self, source_id: str, version: int, request: str) -> dict:
+    def overhaul(self, source_id: str, version: int, request: str, agent: str = "astra") -> dict:
         """Start a whole-song pass in the background."""
         if self.engine is None:
             raise ImportFailure("The bass transcriber was not found next to the player.")
+        if agent not in AGENTS:
+            raise ImportFailure("Choose Astra or Claude for the overhaul.")
         source = self.source(source_id)
         project = self._native(source)
         return self._start(project, version, "overhaul", "run", str(project), "--version", str(version),
-                           f"--request={request}", source=source)
+                           f"--request={request}", f"--agent={agent}", source=source)
 
     def prepare_overhaul(self, source_id: str, version: int, request: str, video: str) -> dict:
         """Write a folder with the score, the recording and a prompt for an agent in another app."""
@@ -305,11 +345,73 @@ class Review:
         return self.run("overhaul", "publish", str(session_dir(project) / "trials" / name))["result"]
 
     def running(self) -> list[dict]:
-        """Passes since the player started, for the library view; newest first."""
+        """Passes and transcriptions since the player started, for the library view; newest first."""
         with self.lock:
-            jobs = [{key: job[key] for key in ("id", "source", "title", "mode", "state", "messages", "result", "error", "started")
-                     if key in job} for job in self.jobs.values()]
+            jobs = [_public(job) for job in self.jobs.values()]
         return sorted(jobs, key=lambda job: job["started"], reverse=True)
+
+    # New songs from recordings
+
+    def transcription_plan(self) -> dict:
+        """What the New song dialog offers. Asking creates nothing."""
+        if self.engine is None or self.outputs is None:
+            return {"available": False, "reason": "Install the bass transcriber beside the player to transcribe songs."}
+        with self.lock:
+            busy = next((_public(job) for job in self.jobs.values()
+                         if job["mode"] == "transcribe" and job["state"] == "running"), None)
+        return {"available": True, "folder": str(self.outputs), "job": busy,
+                "agents": _agents(self.run("overhaul", "inputs"))}
+
+    def transcribe(self, path: str, strings: int, style: str, agent: str) -> dict:
+        """Turn a recording into a new song in the background, then let ``agent`` improve it.
+
+        ``agent`` may be empty for version 1 alone. The page follows the job in :meth:`running`.
+        """
+        if self.engine is None or self.outputs is None:
+            raise ImportFailure("The bass transcriber was not found next to the player.")
+        recording = Path(path.strip().strip('"'))
+        if not recording.is_absolute() or not recording.is_file():
+            raise ImportFailure("Choose a recording on this computer.")
+        if recording.suffix.lower() not in RECORDINGS:
+            raise ImportFailure("Choose an MP3, FLAC, WAV, Ogg or M4A recording.")
+        if strings not in (4, 5) or style not in STYLES or agent not in ("", *AGENTS):
+            raise ImportFailure("Choose four or five strings, a fingering style and an agent.")
+        command = ["transcribe", str(recording), "--output-root", str(self.outputs), "--strings", str(strings),
+                   "--fingering-profile", style, *(["--overhaul", agent] if agent else [])]
+        with self.lock:
+            if any(job["mode"] == "transcribe" and job["state"] == "running" for job in self.jobs.values()):
+                raise ImportFailure("A song is already being transcribed. Wait for it to finish first.")
+            job = {"id": uuid.uuid4().hex, "state": "running", "messages": ["Starting"], "started": time.time(),
+                   "mode": "transcribe", "source": None, "title": recording.stem, "agent": agent}
+            self.jobs[f"transcribe:{job['id']}"] = job
+        threading.Thread(target=self._work, args=(job, [*self.engine, *command]), name="transcription",
+                         daemon=True).start()
+        return _public(job)
+
+    def cancel_transcription(self, job_id: str) -> dict:
+        """Stop a transcription. Once version 1 exists only the AI pass stops, and the song stays."""
+        with self.lock:
+            job = self.jobs.get(f"transcribe:{job_id}")
+            process = self.processes.get(job_id)
+            if job is None or job["state"] != "running":
+                raise ImportFailure("This transcription is no longer running.")
+            job["cancelling"] = True
+            project = Path(job["project"]) if job.get("project") else None
+            passing = project is not None and self._job(project)["state"] == "running"
+        if passing:
+            self.run("cancel", str(project))  # The pass stops itself and saves nothing.
+        elif process is not None:
+            kill_tree(process)
+        with self.lock:
+            return _public(job)
+
+    def _found_project(self, job: dict, project: Path):
+        """The new song exists: the page can open it, and the library should list it."""
+        source = Source(project, "", {"title": job["title"]})
+        self.register(source)
+        with self.lock:
+            job.update(project=str(project), source=source.id)
+        self.on_new_song()
 
     def _native(self, source: Source) -> Path:
         project = self.editable(source)
@@ -391,6 +493,12 @@ class Review:
             final = None
             with subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
                                   encoding="utf-8", errors="replace", creationflags=NO_WINDOW) as process:
+                with self.lock:
+                    self.processes[job["id"]] = process
+                # Read stderr alongside, so that the models' logging can never fill its pipe.
+                errors: list[str] = []
+                reader = threading.Thread(target=lambda: errors.extend(process.stderr), daemon=True)
+                reader.start()
                 for line in process.stdout:
                     event = _parse(line)
                     if event is None:
@@ -398,19 +506,29 @@ class Review:
                     if event.get("event") == "progress":
                         with self.lock:
                             job["messages"] = (job["messages"] + [str(event.get("message", ""))])[-MAX_MESSAGES:]
+                    elif event.get("event") == "project":
+                        self._found_project(job, Path(str(event.get("path", ""))))
                     else:
                         final = event
-                stderr = process.stderr.read()
+                reader.join(timeout=5)
+                stderr = "".join(errors)
             with self.lock:
                 if final and final.get("ok"):
-                    job.update(state="done", result=final.get("result"), finished=time.time())
+                    job.update(state="done", result=_outcome(job, final), finished=time.time())
                 else:
                     error = (final or {}).get("error") or (stderr.strip().splitlines() or ["The AI pass failed."])[-1]
-                    state = "cancelled" if error.startswith("Cancelled") else "failed"
-                    job.update(state=state, error=error, finished=time.time())
+                    cancelled = error.startswith("Cancelled") or job.get("cancelling")
+                    job.update(state="cancelled" if cancelled else "failed",
+                               error="Cancelled." if cancelled and not error.startswith("Cancelled") else error,
+                               finished=time.time())
         except Exception as error:  # Keep the page informed rather than hanging.
             with self.lock:
                 job.update(state="failed", error=str(error) or "The AI pass could not start.", finished=time.time())
+        finally:
+            with self.lock:
+                self.processes.pop(job["id"], None)
+            if job["mode"] == "transcribe":
+                self.on_new_song()
 
     def _job(self, project: Path) -> dict:
         """The pass of a song: ours, or one that outlived an earlier player."""
@@ -441,6 +559,28 @@ class Review:
             # What the first edit will do, so that the page can say so beforehand.
             "copies_on_edit": project is None or (link is None and project.suffix.lower() == ".song"),
         }
+
+
+def _public(job: dict) -> dict:
+    """What the page sees of a job."""
+    return {key: job[key] for key in ("id", "source", "title", "mode", "state", "messages", "result", "error",
+                                      "started", "agent") if key in job}
+
+
+def _outcome(job: dict, final: dict) -> dict | None:
+    """A finished job's result. A transcription's also names its song and its AI pass."""
+    if job["mode"] != "transcribe":
+        return final.get("result")
+    return {"project": final.get("project"), "notes": final.get("notes"), "bpm": final.get("bpm"),
+            "overhaul": final.get("result"), "overhaul_error": final.get("overhaul_error")}
+
+
+def _agents(given: dict) -> list[dict]:
+    """The agents an engine offers; an older engine only runs Claude."""
+    if given.get("agents"):
+        return given["agents"]
+    return [{"id": "claude", "name": "Claude", "available": True, "hears": False, "usage": "Claude Code",
+             "inputs": given.get("inputs", [])}]
 
 
 def _mode(mode: str) -> str:

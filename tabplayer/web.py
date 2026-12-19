@@ -24,7 +24,8 @@ MAX_UPLOAD = 1024 * 1024 * 1024
 MAX_FAVORITES_UPLOAD = 16 * 1024 * 1024
 MAX_JSON_BODY = 8192
 MAX_REVIEW_BODY = 32 * 1024
-REVIEW_PAGES = ("/api/review/status", "/api/review/job", "/api/review/jobs", "/api/review/guidance", "/api/review/overhaul")
+REVIEW_PAGES = ("/api/review/status", "/api/review/job", "/api/review/jobs", "/api/review/guidance", "/api/review/overhaul",
+                "/api/review/transcribe")
 PICKER_TIMEOUT = 180
 CONTENT_TYPES = {".js": "text/javascript", ".flac": "audio/flac", ".wav": "audio/wav"}
 THREE = RESOURCE_ROOT / "node_modules/three"
@@ -177,7 +178,7 @@ class Handler(BaseHTTPRequestHandler):
             self.server.stop_picker()
             return self.json({"ok": True})
         if path == "/api/library/folders/pick" and os.name == "nt":
-            return self.json(self.pick_folder())
+            return self.json(self.pick("pick_folder.ps1", "folder"))
         if path == "/api/library/folders/add":
             library.add_root(str(body.get("path", "")))
             return self.json(library.status())
@@ -214,14 +215,36 @@ class Handler(BaseHTTPRequestHandler):
             return self.json(review.resolve_change(song, str(body.get("choice", ""))))
         if path == "/api/review/guidance":
             return self.json(review.set_guidance(str(body.get("text", "")), str(body.get("mode", "review"))))
+        if path == "/api/review/transcribe":
+            strings = body.get("strings")
+            job = review.transcribe(str(body.get("path", "")), strings if isinstance(strings, int) else 0,
+                                    str(body.get("style", "")), str(body.get("agent", "")))
+            self.list_transcriptions()
+            return self.json(job)
+        if path == "/api/review/transcribe/cancel":
+            return self.json(review.cancel_transcription(str(body.get("id", ""))))
+        if path == "/api/review/transcribe/pick":
+            if os.name != "nt":
+                raise ImportFailure("Paste the recording's path; this system has no file picker here.")
+            return self.json(self.pick("pick_recording.ps1", "file"))
+        if path == "/api/review/transcribe/pick/cancel":
+            self.server.stop_picker()
+            return self.json({"ok": True})
         request = str(body.get("request", ""))
         if path == "/api/review/overhaul/start":
-            return self.json(review.overhaul(song, version, request))
+            return self.json(review.overhaul(song, version, request, str(body.get("agent", "astra"))))
         if path == "/api/review/overhaul/prepare":
             return self.json(review.prepare_overhaul(song, version, request, str(body.get("video", ""))))
         if path == "/api/review/overhaul/publish":
             return self.json(review.publish_overhaul(song, str(body.get("name", ""))))
         return self.json({"error": "Not found"}, 404)
+
+    def list_transcriptions(self):
+        """New songs go to the transcriber's outputs; make sure the library looks there."""
+        library, folder = self.server.library, self.server.review.outputs
+        if library is not None and folder is not None and not library.covers(folder):
+            folder.mkdir(parents=True, exist_ok=True)
+            library.add_root(str(folder))
 
     def json_body(self, length: int, limit: int = MAX_JSON_BODY) -> dict:
         if not 0 <= length <= limit:
@@ -234,15 +257,15 @@ class Handler(BaseHTTPRequestHandler):
             raise ImportFailure("The library request is invalid.") from None
         return body
 
-    def pick_folder(self) -> dict:
-        """Show the native Windows folder dialog. The GUI runs on an STA thread
+    def pick(self, script_name: str, what: str) -> dict:
+        """Show a native Windows folder or file dialog. The GUI runs on an STA thread
         in a child process, so request threads never own GUI objects or block
         other requests."""
         server = self.server
         if not server.picker_lock.acquire(blocking=False):
-            raise ImportFailure("A folder picker is already open.")
+            raise ImportFailure("A picker is already open.")
         try:
-            script = RESOURCE_ROOT / "scripts/pick_folder.ps1"
+            script = RESOURCE_ROOT / "scripts" / script_name
             command = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-STA", "-File", str(script)]
             process = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, creationflags=NO_WINDOW)
             server.picker_process = process
@@ -251,11 +274,11 @@ class Handler(BaseHTTPRequestHandler):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.communicate()
-                raise ImportFailure("The folder picker timed out. You can paste the folder path instead.") from None
+                raise ImportFailure(f"The {what} picker timed out. You can paste the {what} path instead.") from None
             if getattr(process, "cancelled", False):
                 return {"path": ""}  # Closing the dialog is not a failure.
             if process.returncode:
-                raise ImportFailure("The Windows folder picker could not open.")
+                raise ImportFailure(f"The Windows {what} picker could not open.")
             return json.loads(output.decode("utf-8-sig"))
         finally:
             server.picker_process = None
@@ -300,6 +323,11 @@ class Handler(BaseHTTPRequestHandler):
                 return self.json({"jobs": review.running()})
             if path.endswith("overhaul"):
                 return self.json(review.overhaul_plan(song))
+            if path.endswith("transcribe"):
+                plan = review.transcription_plan()
+                if plan["available"] and self.server.library is not None:
+                    plan["in_library"] = self.server.library.covers(Path(plan["folder"]))
+                return self.json(plan)
             if path.endswith("job"):
                 return self.json(review.job(song))
             return self.json(review.status(song, int(query.get("version", ["1"])[0])))

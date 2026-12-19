@@ -52,7 +52,9 @@ class EngineTests(unittest.TestCase):
                           else f'#!/bin/sh\nexec "{sys.executable}" "{self.base / "claude.py"}"\n')
         claude.chmod(0o755)
         for patcher in (patch.object(charts, "CACHE", self.base / "songs"),
+                        # A test must never start a real Codex run, which uses the player's plan.
                         patch.dict(os.environ, {"BASS_REVIEW_CLAUDE": str(claude),
+                                                "BASS_REVIEW_CODEX": str(self.base / "no codex here"),
                                                 "BASS_REVIEW_GUIDANCE": str(self.base / "guidance.md")})):
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -118,7 +120,7 @@ class EngineTests(unittest.TestCase):
 
     def overhaul(self, source_id, version, answer):
         (self.base / "answer.json").write_text(json.dumps(answer))
-        self.review.overhaul(source_id, version, "Check the ending")
+        self.review.overhaul(source_id, version, "Check the ending", "claude")
         deadline = time.monotonic() + 60
         while (job := self.review.job(source_id))["state"] == "running" and time.monotonic() < deadline:
             time.sleep(.05)

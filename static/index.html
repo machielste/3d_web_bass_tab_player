@@ -16,6 +16,7 @@
       <div class="brand"><span class="brand-mark" aria-hidden="true">≋</span> TAB PLAYER <span class="prototype">LOCAL / 01</span></div>
       <div class="header-actions"><p id="scan-status" class="muted" role="status">Loading your library…</p>
       <button id="folders" class="secondary-button" type="button">Song folders <span aria-hidden="true">↗</span></button>
+      <button id="new-song" class="secondary-button" type="button"><span aria-hidden="true">＋</span> New transcription</button>
       <button id="open" class="open-button" type="button"><span aria-hidden="true">＋</span> Open song</button>
       </div>
       <input id="file" type="file" accept=".basstab,.song,.psarc" hidden aria-label="Select a BassTab, ToneLib or Rocksmith song">
@@ -101,11 +102,12 @@
     <p id="overhaul-message" role="status"></p>
     <div id="overhaul-setup" hidden>
       <p class="muted">One pass over the whole song. It adds a new version; every earlier version and the original stay as they are.</p>
+      <div class="overhaul-row"><label for="overhaul-agent">Done by</label><select id="overhaul-agent"></select></div>
       <div class="overhaul-row"><label for="overhaul-version">Start from</label><select id="overhaul-version"></select><span id="overhaul-facts" class="muted"></span></div>
       <label for="overhaul-request">Anything to pay attention to? <span class="muted">Optional</span></label>
       <textarea id="overhaul-request" rows="3" maxlength="4000" placeholder="e.g. The intro is slapped. Keep the solo as it is."></textarea>
-      <div class="overhaul-inputs"><div><h3>Sent to Claude</h3><ul id="overhaul-sent"></ul></div><div><h3>Stays here</h3><ul id="overhaul-kept"></ul></div></div>
-      <p class="muted">Claude can neither hear the recording nor watch a video, so expect mistakes and check the result by playing it.</p>
+      <div class="overhaul-inputs"><div><h3 id="overhaul-sent-title">Sent</h3><ul id="overhaul-sent"></ul></div><div><h3>Stays here</h3><ul id="overhaul-kept"></ul></div></div>
+      <p id="overhaul-hearing" class="muted"></p>
       <details id="overhaul-guidance"><summary>Standing instructions for every overhaul</summary><textarea id="overhaul-guidance-text" rows="7" aria-label="Standing instructions for overhauls"></textarea><div class="guidance-actions"><button id="overhaul-guidance-reset" class="text-button" type="button">Reset to default</button><button id="overhaul-guidance-save" class="secondary-button" type="button">Save</button></div><p id="overhaul-guidance-status" class="muted" role="status"></p></details>
       <details id="overhaul-other"><summary>Use another agent that can hear or watch</summary><p class="muted">Writes a folder with the score, the recording and instructions. Nothing is sent anywhere; you give the folder to the agent yourself.</p><label for="overhaul-video">Cover video on this computer <span class="muted">Optional</span></label><input id="overhaul-video" placeholder="C:\Videos\cover.mp4"><button id="overhaul-prepare" class="secondary-button" type="button">Prepare a folder</button><div id="overhaul-prepared" hidden><p>Folder: <code id="overhaul-folder"></code></p><p class="muted">When the agent has edited score.txt there, read it back as a new version.</p><button id="overhaul-publish" class="secondary-button" type="button">Read the result</button></div></details>
       <p id="overhaul-copy" class="muted" hidden>This makes a personal copy of the song first. The original file stays as it is.</p>
@@ -113,6 +115,21 @@
     </div>
     <div id="overhaul-progress" hidden><ol id="overhaul-steps" class="overhaul-steps"></ol><p class="muted">You can close this and play other songs. It shows up here in the library when it is done.</p><div class="overhaul-actions"><button id="overhaul-cancel" class="secondary-button" type="button">Cancel</button></div></div>
     <div id="overhaul-result" hidden><p id="overhaul-outcome"></p><div class="overhaul-actions"><button id="overhaul-again" class="text-button" type="button">Run another</button><button id="overhaul-play" class="open-button" type="button">Play</button></div><section id="overhaul-unsure" hidden><h3>Worth checking by ear</h3><ol id="overhaul-unsure-list" class="review-comments"></ol></section><section id="overhaul-report" class="review-own" hidden><h3>What it changed</h3><ol id="overhaul-report-list"></ol></section><div id="overhaul-notes"></div></div>
+  </dialog>
+  <dialog id="transcribe-dialog" class="overhaul" aria-labelledby="transcribe-title">
+    <div class="dialog-heading"><div><p class="eyebrow">NEW TRANSCRIPTION</p><h2 id="transcribe-title">Transcribe a recording</h2></div><button id="transcribe-close" class="text-button" type="button" aria-label="Close">✕</button></div>
+    <p id="transcribe-message" role="status"></p>
+    <form id="transcribe-setup" hidden>
+      <p class="muted">MuScriptor transcribes the bass as version 1. An AI can then go over the whole song and make version 2. The new song appears in your library.</p>
+      <label for="transcribe-path">Recording</label>
+      <div class="folder-input"><input id="transcribe-path" placeholder="C:\Music\song.mp3" autocomplete="off" required><button id="transcribe-browse" class="secondary-button" type="button">Browse…</button></div>
+      <div class="overhaul-row"><label for="transcribe-strings">Bass</label><select id="transcribe-strings"><option value="4">4-string (EADG)</option><option value="5">5-string (BEADG)</option></select><select id="transcribe-style" aria-label="Fingering style"><option value="combined">Combined</option><option value="balanced">Balanced</option><option value="avoid_open">Punish open strings</option></select></div>
+      <div class="overhaul-row"><label for="transcribe-agent">Then</label><select id="transcribe-agent"></select></div>
+      <p id="transcribe-note" class="muted"></p>
+      <div class="overhaul-actions"><span id="transcribe-folder" class="muted"></span><button id="transcribe-start" class="open-button" type="submit">Transcribe</button></div>
+    </form>
+    <div id="transcribe-progress" hidden><ol id="transcribe-steps" class="overhaul-steps"></ol><p class="muted">You can close this and play other songs. It shows up in the library while it runs.</p><div class="overhaul-actions"><button id="transcribe-cancel" class="secondary-button" type="button">Cancel</button></div></div>
+    <div id="transcribe-result" hidden><p id="transcribe-outcome"></p><div class="overhaul-actions"><button id="transcribe-again" class="text-button" type="button">Transcribe another</button><button id="transcribe-details" class="secondary-button" type="button">What changed</button><button id="transcribe-play" class="open-button" type="button">Play</button></div></div>
   </dialog>
   <audio id="audio" preload="metadata"></audio>
   <audio id="preview-audio" preload="none"></audio>

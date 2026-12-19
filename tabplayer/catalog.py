@@ -162,6 +162,13 @@ class Library:
             self.bump_revision(db)
         self.rescan()
 
+    def covers(self, folder: Path) -> bool:
+        """Whether songs in ``folder`` are found by one of the library's folders."""
+        place = Path(canonical(folder))
+        with self.connect() as db:
+            roots = [Path(row[0]) for row in db.execute("SELECT path FROM roots WHERE id!=?", (PERSONAL_ROOT,))]
+        return any(place.is_relative_to(root) for root in roots)
+
     def remove_root(self, root: int):
         with self.connect() as db:
             db.execute("DELETE FROM roots WHERE id=?", (root,))

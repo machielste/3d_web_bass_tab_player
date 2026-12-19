@@ -47,6 +47,24 @@ if args[0] == "guidance":
                       "default": "default text", "path": str(store)})); sys.exit()
 if args[0] == "overhaul" and args[1] == "publish":
     print(json.dumps({"ok": True, "result": {"state": "done", "version": 4}})); sys.exit()
+if args[0] == "overhaul" and args[1] == "inputs":
+    agents = [{"id": "astra", "name": "GPT-6.3 Astra", "available": True, "hears": True, "usage": "ChatGPT",
+               "inputs": []}, {"id": "claude", "name": "Claude", "available": True, "hears": False,
+                               "usage": "Claude Code", "inputs": []}]
+    print(json.dumps({"ok": True, "inputs": [{"kind": "score", "sent": True, "detail": "Notes"}],
+                      "agents": agents})); sys.exit()
+if args[0] == "transcribe":
+    print(json.dumps({"event": "progress", "message": "Separating bass (3%)"}), flush=True)
+    folder = Path(option("--output-root")) / (Path(args[1]).stem + "." + option("--strings") + "-string")
+    folder.mkdir(parents=True)
+    project = folder / (Path(args[1]).stem + ".basstab")
+    shutil.copyfile(here.with_name("native.basstab"), project)
+    print(json.dumps({"event": "project", "path": str(project)}), flush=True)
+    while here.with_name("slow").exists():
+        time.sleep(.05)
+    result = {"state": "done", "version": 2} if "--overhaul" in args else None
+    print(json.dumps({"ok": True, "event": "done", "project": str(project), "notes": 977, "bpm": 88.4,
+                      "result": result})); sys.exit()
 song = Path(args[1]) if args[0] not in ("comment", "overhaul") else Path(args[2])
 native = song.suffix == ".basstab"
 folder = song.with_name((song.name if native else song.stem) + ".review")
@@ -65,8 +83,6 @@ elif args[0] == "export":
     shutil.copyfile(song, option("--output")); print(json.dumps({"ok": True}))
 elif args[0] == "cancel":
     here.with_name("cancelled").touch(); print(json.dumps({"ok": True, "cancelled": True}))
-elif args[0] == "overhaul" and args[1] == "inputs":
-    print(json.dumps({"ok": True, "inputs": [{"kind": "score", "sent": True, "detail": "Notes"}]}))
 elif args[0] == "overhaul" and args[1] == "prepare":
     trial = folder / "trials" / "overhaul-1"; trial.mkdir(parents=True); (trial / "trial.json").write_text("{}")
     print(json.dumps({"ok": True, "folder": str(trial)}))
@@ -375,6 +391,7 @@ class ReviewBridgeTests(unittest.TestCase):
         self.assertEqual((plan["title"], plan["copies_on_edit"], plan["last_minutes"], plan["prepared"]),
                          ("Deep Groove", True, None, []))
         self.assertTrue(plan["inputs"][0]["sent"])
+        self.assertEqual([agent["id"] for agent in plan["agents"]], ["astra", "claude"])
         self.assertEqual([version["number"] for version in plan["versions"]], [1])
         self.assertEqual(self.calls(), [["overhaul", "inputs", str(path)]])
         self.assertEqual(sorted(p for p in self.base.rglob("*") if p.name != "calls.jsonl"), before)
@@ -387,7 +404,8 @@ class ReviewBridgeTests(unittest.TestCase):
         self.review.overhaul(first, 1, "-- the solo")
         self.review.overhaul(second, 2, "")
         project = self.projects.find(first).project
-        self.assertIn(["overhaul", "run", str(project), "--version", "1", "--request=-- the solo"], self.calls_until(2))
+        self.assertIn(["overhaul", "run", str(project), "--version", "1", "--request=-- the solo", "--agent=astra"],
+                      self.calls_until(2))
         with self.assertRaisesRegex(ImportFailure, "already running"):
             self.review.overhaul(first, 1, "")
         self.assertEqual({(job["title"], job["mode"], job["state"]) for job in self.review.running()},
@@ -403,6 +421,81 @@ class ReviewBridgeTests(unittest.TestCase):
                 and time.monotonic() < deadline:
             time.sleep(.05)
         return runs
+
+    def test_an_overhaul_names_its_agent(self):
+        _, source_id = self.add("music/Native.basstab")
+        self.review.overhaul(source_id, 1, "", "claude")
+        self.assertEqual(self.calls_until(1)[0][-1], "--agent=claude")
+        self.finish(source_id)
+        with self.assertRaisesRegex(ImportFailure, "Astra or Claude"):
+            self.review.overhaul(source_id, 1, "", "gemini")
+
+    # New songs from recordings
+
+    def transcriber(self):
+        found = []
+        review = Review(self.review.prepare, self.review.engine, projects=self.projects,
+                        outputs=self.base / "outputs", on_new_song=lambda: found.append(True))
+        recording = self.base / "Take.mp3"
+        recording.write_bytes(b"ID3")
+        return review, recording, found
+
+    def wait(self, review, job_id):
+        deadline = time.monotonic() + 30
+        while (job := next(j for j in review.running() if j["id"] == job_id))["state"] == "running" \
+                and time.monotonic() < deadline:
+            time.sleep(.05)
+        return job
+
+    def test_a_recording_becomes_a_new_song_and_its_ai_version(self):
+        review, recording, found = self.transcriber()
+        self.assertEqual(review.transcription_plan()["folder"], str(self.base / "outputs"))
+        job = review.transcribe(f' "{recording}" ', 4, "combined", "astra")
+        self.assertEqual((job["mode"], job["title"], job["source"]), ("transcribe", "Take", None))
+        job = self.wait(review, job["id"])
+        self.assertEqual(job["state"], "done")
+        self.assertEqual((job["result"]["overhaul"], job["result"]["notes"]), ({"state": "done", "version": 2}, 977))
+        project = Path(job["result"]["project"])
+        self.assertEqual(review.source(job["source"]).path, project)
+        self.assertTrue(found)
+        self.assertIn(["transcribe", str(recording), "--output-root", str(self.base / "outputs"), "--strings", "4",
+                       "--fingering-profile", "combined", "--overhaul", "astra"], self.calls())
+        alone = self.wait(review, review.transcribe(str(recording), 5, "balanced", "")["id"])
+        self.assertIsNone(alone["result"]["overhaul"])
+        self.assertEqual(self.calls()[-1][-2:], ["--fingering-profile", "balanced"])
+
+    def test_one_transcription_at_a_time_and_it_can_be_stopped(self):
+        review, recording, _ = self.transcriber()
+        (self.base / "slow").touch()
+        job = review.transcribe(str(recording), 4, "combined", "astra")
+        with self.assertRaisesRegex(ImportFailure, "already being transcribed"):
+            review.transcribe(str(recording), 4, "combined", "astra")
+        self.assertEqual(review.transcription_plan()["job"]["id"], job["id"])
+        deadline = time.monotonic() + 20
+        while not next(j for j in review.running() if j["id"] == job["id"])["source"] and time.monotonic() < deadline:
+            time.sleep(.05)
+        review.cancel_transcription(job["id"])
+        stopped = self.wait(review, job["id"])
+        self.assertEqual(stopped["state"], "cancelled")
+        self.assertTrue(stopped["source"])  # Version 1 was made before it stopped.
+        with self.assertRaisesRegex(ImportFailure, "no longer running"):
+            review.cancel_transcription(job["id"])
+
+    def test_a_transcription_needs_a_real_recording_and_known_choices(self):
+        review, recording, _ = self.transcriber()
+        (self.base / "notes.txt").write_text("x")
+        for path, strings, style, agent, reason in (
+                ("Take.mp3", 4, "combined", "", "on this computer"),
+                (str(self.base / "gone.mp3"), 4, "combined", "", "on this computer"),
+                (str(self.base / "notes.txt"), 4, "combined", "", "MP3, FLAC"),
+                (str(recording), 6, "combined", "", "four or five"),
+                (str(recording), 4, "fancy", "", "four or five"),
+                (str(recording), 4, "combined", "gemini", "four or five")):
+            with self.assertRaisesRegex(ImportFailure, reason):
+                review.transcribe(path, strings, style, agent)
+        self.assertEqual(review.running(), [])
+        self.assertFalse(Review(None, None).transcription_plan()["available"])
+        self.assertFalse(Review(None, self.review.engine).transcription_plan()["available"])
 
     def test_a_folder_for_another_agent_comes_back_by_name_only(self):
         _, source_id = self.add("music/Native.basstab")
