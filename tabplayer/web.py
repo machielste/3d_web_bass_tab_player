@@ -216,8 +216,7 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/api/review/guidance":
             return self.json(review.set_guidance(str(body.get("text", "")), str(body.get("mode", "review"))))
         if path == "/api/review/transcribe":
-            strings = body.get("strings")
-            job = review.transcribe(str(body.get("path", "")), strings if isinstance(strings, int) else 0,
+            job = review.transcribe(str(body.get("path", "")), str(body.get("tuning", "")),
                                     str(body.get("style", "")), str(body.get("agent", "")))
             self.list_transcriptions()
             return self.json(job)

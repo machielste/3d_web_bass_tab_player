@@ -55,7 +55,7 @@ if args[0] == "overhaul" and args[1] == "inputs":
                       "agents": agents})); sys.exit()
 if args[0] == "transcribe":
     print(json.dumps({"event": "progress", "message": "Separating bass (3%)"}), flush=True)
-    folder = Path(option("--output-root")) / (Path(args[1]).stem + "." + option("--strings") + "-string")
+    folder = Path(option("--output-root")) / (Path(args[1]).stem + "." + option("--tuning"))
     folder.mkdir(parents=True)
     project = folder / (Path(args[1]).stem + ".basstab")
     shutil.copyfile(here.with_name("native.basstab"), project)
@@ -450,7 +450,7 @@ class ReviewBridgeTests(unittest.TestCase):
     def test_a_recording_becomes_a_new_song_and_its_ai_version(self):
         review, recording, found = self.transcriber()
         self.assertEqual(review.transcription_plan()["folder"], str(self.base / "outputs"))
-        job = review.transcribe(f' "{recording}" ', 4, "combined", "astra")
+        job = review.transcribe(f' "{recording}" ', "EADG", "combined", "astra")
         self.assertEqual((job["mode"], job["title"], job["source"]), ("transcribe", "Take", None))
         job = self.wait(review, job["id"])
         self.assertEqual(job["state"], "done")
@@ -458,18 +458,21 @@ class ReviewBridgeTests(unittest.TestCase):
         project = Path(job["result"]["project"])
         self.assertEqual(review.source(job["source"]).path, project)
         self.assertTrue(found)
-        self.assertIn(["transcribe", str(recording), "--output-root", str(self.base / "outputs"), "--strings", "4",
+        self.assertIn(["transcribe", str(recording), "--output-root", str(self.base / "outputs"), "--tuning", "EADG",
                        "--fingering-profile", "combined", "--overhaul", "astra"], self.calls())
-        alone = self.wait(review, review.transcribe(str(recording), 5, "balanced", "")["id"])
+        alone = self.wait(review, review.transcribe(str(recording), "BEADG", "balanced", "")["id"])
         self.assertIsNone(alone["result"]["overhaul"])
-        self.assertEqual(self.calls()[-1][-2:], ["--fingering-profile", "balanced"])
+        self.assertEqual(self.calls()[-1][-4:], ["--tuning", "BEADG", "--fingering-profile", "balanced"])
+        drop_d = self.wait(review, review.transcribe(str(recording), "DADG", "combined", "")["id"])
+        self.assertEqual(drop_d["state"], "done")
+        self.assertEqual(self.calls()[-1][-4:], ["--tuning", "DADG", "--fingering-profile", "combined"])
 
     def test_one_transcription_at_a_time_and_it_can_be_stopped(self):
         review, recording, _ = self.transcriber()
         (self.base / "slow").touch()
-        job = review.transcribe(str(recording), 4, "combined", "astra")
+        job = review.transcribe(str(recording), "EADG", "combined", "astra")
         with self.assertRaisesRegex(ImportFailure, "already being transcribed"):
-            review.transcribe(str(recording), 4, "combined", "astra")
+            review.transcribe(str(recording), "EADG", "combined", "astra")
         self.assertEqual(review.transcription_plan()["job"]["id"], job["id"])
         deadline = time.monotonic() + 20
         while not next(j for j in review.running() if j["id"] == job["id"])["source"] and time.monotonic() < deadline:
@@ -484,15 +487,16 @@ class ReviewBridgeTests(unittest.TestCase):
     def test_a_transcription_needs_a_real_recording_and_known_choices(self):
         review, recording, _ = self.transcriber()
         (self.base / "notes.txt").write_text("x")
-        for path, strings, style, agent, reason in (
-                ("Take.mp3", 4, "combined", "", "on this computer"),
-                (str(self.base / "gone.mp3"), 4, "combined", "", "on this computer"),
-                (str(self.base / "notes.txt"), 4, "combined", "", "MP3, FLAC"),
-                (str(recording), 6, "combined", "", "four or five"),
-                (str(recording), 4, "fancy", "", "four or five"),
-                (str(recording), 4, "combined", "gemini", "four or five")):
+        for path, tuning, style, agent, reason in (
+                ("Take.mp3", "EADG", "combined", "", "on this computer"),
+                (str(self.base / "gone.mp3"), "EADG", "combined", "", "on this computer"),
+                (str(self.base / "notes.txt"), "EADG", "combined", "", "MP3, FLAC"),
+                (str(recording), "4", "combined", "", "bass tuning"),
+                (str(recording), "DGCF", "combined", "", "bass tuning"),
+                (str(recording), "EADG", "fancy", "", "bass tuning"),
+                (str(recording), "EADG", "combined", "gemini", "bass tuning")):
             with self.assertRaisesRegex(ImportFailure, reason):
-                review.transcribe(path, strings, style, agent)
+                review.transcribe(path, tuning, style, agent)
         self.assertEqual(review.running(), [])
         self.assertFalse(Review(None, None).transcription_plan()["available"])
         self.assertFalse(Review(None, self.review.engine).transcription_plan()["available"])

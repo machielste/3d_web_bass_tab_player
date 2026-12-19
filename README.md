@@ -255,8 +255,9 @@ the agent yourself, and choose **Read the result** when it has edited `score.txt
 ### New transcription
 
 **＋ New transcription** at the top of the library turns a recording that is not in
-the library yet (MP3, FLAC, WAV, Ogg or M4A) into a new song. Choose the file, four
-or five strings and a fingering style (4-string Combined by default), and what follows:
+the library yet (MP3, FLAC, WAV, Ogg or M4A) into a new song. Choose the file, the
+bass (4-string EADG, 4-string drop D DADG or 5-string BEADG) and a fingering style
+(4-string EADG Combined by default), and what follows:
 an AI Overhaul by Astra or Claude, or nothing. MuScriptor transcribes the bass on the
 graphics card as version 1, in a new folder under the transcriber's `outputs`; the
 overhaul then makes version 2. The new song appears in the library, and the

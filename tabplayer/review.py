@@ -46,6 +46,7 @@ from .rocksmith import NO_WINDOW
 ENGINE_ENV = "TAB_PLAYER_TRANSCRIBER"
 RECORDINGS = (".mp3", ".flac", ".wav", ".ogg", ".m4a")
 STYLES = ("combined", "balanced", "avoid_open")
+TUNINGS = ("EADG", "DADG", "BEADG")  # Open strings, low to high; DADG is four-string drop D.
 AGENTS = ("astra", "claude")
 SESSION_SUFFIX = ".review"
 COMMAND_TIMEOUT = 120
@@ -362,7 +363,7 @@ class Review:
         return {"available": True, "folder": str(self.outputs), "job": busy,
                 "agents": _agents(self.run("overhaul", "inputs"))}
 
-    def transcribe(self, path: str, strings: int, style: str, agent: str) -> dict:
+    def transcribe(self, path: str, tuning: str, style: str, agent: str) -> dict:
         """Turn a recording into a new song in the background, then let ``agent`` improve it.
 
         ``agent`` may be empty for version 1 alone. The page follows the job in :meth:`running`.
@@ -374,9 +375,9 @@ class Review:
             raise ImportFailure("Choose a recording on this computer.")
         if recording.suffix.lower() not in RECORDINGS:
             raise ImportFailure("Choose an MP3, FLAC, WAV, Ogg or M4A recording.")
-        if strings not in (4, 5) or style not in STYLES or agent not in ("", *AGENTS):
-            raise ImportFailure("Choose four or five strings, a fingering style and an agent.")
-        command = ["transcribe", str(recording), "--output-root", str(self.outputs), "--strings", str(strings),
+        if tuning not in TUNINGS or style not in STYLES or agent not in ("", *AGENTS):
+            raise ImportFailure("Choose a bass tuning, a fingering style and an agent.")
+        command = ["transcribe", str(recording), "--output-root", str(self.outputs), "--tuning", tuning,
                    "--fingering-profile", style, *(["--overhaul", agent] if agent else [])]
         with self.lock:
             if any(job["mode"] == "transcribe" and job["state"] == "running" for job in self.jobs.values()):

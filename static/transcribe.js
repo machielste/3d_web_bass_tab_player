@@ -14,9 +14,12 @@ async function request(path, body) {
   return result;
 }
 
-// What the dialog asks the engine for. Four-string Combined is the default.
-export function transcriptionRequest({ path, strings, style, agent }) {
-  return { path: path.trim().replace(/^"|"$/g, ''), strings: Number(strings) === 5 ? 5 : 4, style: style || 'combined', agent: agent || '' };
+// Open strings from low to high: standard four and five strings, and four-string drop D.
+export const TUNINGS = ['EADG', 'DADG', 'BEADG'];
+
+// What the dialog asks the engine for. Four-string EADG, Combined is the default.
+export function transcriptionRequest({ path, tuning, style, agent }) {
+  return { path: path.trim().replace(/^"|"$/g, ''), tuning: TUNINGS.includes(tuning) ? tuning : 'EADG', style: style || 'combined', agent: agent || '' };
 }
 
 // The "Then" choices: the agents that can make version 2, or nothing.
@@ -113,7 +116,7 @@ export class NewSong {
     this.message('');
     try {
       this.job = await request('transcribe', transcriptionRequest({
-        path: $('transcribe-path').value, strings: $('transcribe-strings').value,
+        path: $('transcribe-path').value, tuning: $('transcribe-tuning').value,
         style: $('transcribe-style').value, agent: $('transcribe-agent').value }));
       this.show();
       this.overhaul.refreshJobs();

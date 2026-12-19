@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { followUps, transcriptionRequest } from '../static/transcribe.js';
 
-test('a new transcription defaults to four strings, Combined', () => {
-  assert.deepEqual(transcriptionRequest({ path: ' "C:\Music\Song.mp3" ', strings: '4', style: '', agent: 'astra' }),
-    { path: 'C:\Music\Song.mp3', strings: 4, style: 'combined', agent: 'astra' });
-  assert.deepEqual(transcriptionRequest({ path: 'D:\a.flac', strings: '5', style: 'balanced', agent: '' }),
-    { path: 'D:\a.flac', strings: 5, style: 'balanced', agent: '' });
-  assert.equal(transcriptionRequest({ path: 'x', strings: 'seven' }).strings, 4);
+test('a new transcription defaults to four strings in EADG, Combined', () => {
+  assert.deepEqual(transcriptionRequest({ path: ' "C:\Music\Song.mp3" ', tuning: 'EADG', style: '', agent: 'astra' }),
+    { path: 'C:\Music\Song.mp3', tuning: 'EADG', style: 'combined', agent: 'astra' });
+  assert.deepEqual(transcriptionRequest({ path: 'D:\a.flac', tuning: 'BEADG', style: 'balanced', agent: '' }),
+    { path: 'D:\a.flac', tuning: 'BEADG', style: 'balanced', agent: '' });
+  assert.equal(transcriptionRequest({ path: 'x', tuning: 'DADG' }).tuning, 'DADG');
+  assert.equal(transcriptionRequest({ path: 'x', tuning: 'seven' }).tuning, 'EADG');
+  assert.equal(transcriptionRequest({ path: 'x' }).tuning, 'EADG');
 });
 
 test('after transcribing, an agent or nothing can follow', () => {
