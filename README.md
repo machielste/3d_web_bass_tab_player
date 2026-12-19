@@ -1,7 +1,18 @@
-# Tab Player — proof of concept
+# Tab Player
 
-A local bass tab player with a real Three.js perspective highway. Open a song
-with the standard Windows file picker; its backing audio starts automatically.
+Play bass along with a recording on a local 3D note highway. The library
+opens native BassTab projects, generated ToneLib songs and Windows Rocksmith
+2014 bass arrangements. Playback works independently of the transcriber.
+
+The sibling transcriber adds three workflows.
+
+- [New transcription](#new-transcription) turns a recording into a playable
+  project, optionally followed by an AI pass over the whole song.
+- [AI Overhaul](#ai-overhaul) starts from an existing version in the library.
+- [Review and revise](#review-and-revise-songs) lets you leave comments while
+  playing and ask Claude to apply corrections.
+
+See [requirements and privacy](#requirements-and-privacy) before starting a pass.
 
 ## Run
 
@@ -142,11 +153,9 @@ uv run --locked --group build python scripts/build_portable.py
   embedded compressed backing audio and decode only the excerpt. A separate
   preview player never advances the highway. Full-song preparation takes priority
   over queued previews; obsolete preview selections are skipped.
-- No accounts or cloud service for playback. Indexed songs open directly from
-  their saved local paths. Manually selected files are sent only to the loopback
-  server on this computer. Original song files are never modified. The optional
-  review mode below uses online speech recognition and Claude; see
-  **Review and revise**.
+- Playback and library browsing are local. Manually selected files go to the
+  loopback server on this computer. Original song files stay intact. Optional
+  AI passes and spoken comments use [online services](#requirements-and-privacy).
 
 Folder choices and the catalog live in `.data/library.sqlite3`. **Rescan now**
 checks for changes; automatic checks also run at startup and every five minutes.
@@ -167,8 +176,9 @@ state, generated files, `.tools/`, `.venv/` and `node_modules/` are ignored by G
 
 With the sibling **bass transcriber** project (`transcriber_v3`) installed, songs
 can be corrected while you play them. Pause anywhere, say what is wrong, and an
-AI pass rewrites the transcription or fingering as a new version of the song.
-Listen to that version and repeat until it is right.
+AI pass can make a new version. **Revise with AI** uses Claude for comments,
+even when Astra made the whole-song pass. If the transcription already plays
+well, you can skip revisions.
 
 1. Open a song from the library. A **Review** panel appears in the playback
    sidebar. For a Rocksmith or ToneLib song, your first comment makes a personal
@@ -230,12 +240,13 @@ Library scans skip `.review` folders and personal copies.
 ### AI Overhaul
 
 **AI Overhaul…**, below **Play song** in the library, goes over a whole song without
-comments and adds a new version. Choose who does it, the version to start from and,
-if you like, what to pay attention to. The dialog lists what is sent and what stays
-on this computer before anything starts.
+comments. A valid changed score becomes a new version. The dialog initially
+selects the newest version and the first available agent, with Astra first.
+Check the agent, the inputs it receives and the starting version before you
+start. Use **Anything to pay attention to?** for a request about this pass.
 
-- **GPT-6.3 Astra** (the default, through the Codex CLI) hears excerpts of the
-  recording and the bass stem that it chooses, and measures the rest. A whole song
+- **GPT-6.3 Astra** (the default, through the Codex CLI) hears excerpts it
+  chooses from the recording and any available bass stem. A whole song
   takes about 5–10 minutes. Give it a **Cover video**, a YouTube link or a file (MP4,
   MKV, WebM, MOV, M4V or AVI; **Browse…** or paste the path), and it also looks at
   stills it takes from the video. A link is downloaded on this computer for the pass,
@@ -252,60 +263,80 @@ Either makes mistakes, so check the result by playing it.
 The pass runs in the background. Close the dialog and play something else; a line at
 the top of the library shows its progress and result. Each song has at most one pass
 at a time, and **Cancel** stops it. A pass that fails, is cancelled or finds nothing to
-change leaves your versions as they were. Afterwards the dialog and the Review panel
-show what changed and **Worth checking by ear**: the places Claude was unsure about,
-which you can click to hear. Comment on the result as on any other version. Notes you
-asked for in comments are never changed by an overhaul.
+change leaves your versions as they were. For a new version, the dialog and the
+Review panel show what changed. **Worth checking by ear** lists places the
+agent flagged as uncertain. Click a time to listen. The result dialog also
+reports how many score lines could not be applied. Comment on the result as
+on any other version. Overhauls preserve pinned notes.
 
 **Standing instructions for every overhaul** are separate from the instructions for
 comment passes. New transcription shows and edits the same ones. Edits you have not
-saved yet are saved when you start a pass. **Use another agent that can hear or watch** writes a folder with the
-score, the recording and instructions instead. Nothing is sent; give the folder to
-the agent yourself, and choose **Read the result** when it has edited `score.txt`.
+saved yet are saved when you start a pass.
+
+**Use another agent that can hear or watch** prepares a local folder with the
+score, reference copy, recording, instructions and beat times when available.
+The prompt points to an available stem or local cover video and retains a
+cover link as a link. Give the agent access to the folder and media yourself.
+Choose **Read the result** after the agent edits `score.txt` and writes
+`report.json`.
 
 ### New transcription
 
-**＋ New transcription** at the top of the library turns a recording that is not in
-the library yet (MP3, FLAC, WAV, Ogg or M4A) into a new song. Choose the file, the
-bass (4-string EADG, 4-string drop D DADG or 5-string BEADG) and a fingering style
-(4-string EADG Combined by default), and what follows:
-an AI Overhaul by Astra or Claude, or nothing. With an AI Overhaul, the dialog also
-offers **Anything to pay attention to?** and the standing instructions for every
-overhaul, and for Astra a cover video, as the AI Overhaul dialog does. MuScriptor transcribes the bass on the
-graphics card as version 1, in a new folder under the transcriber's `outputs`; the
-overhaul then makes version 2, following your request. The new song appears in the library, and the
-transcriber's `outputs` folder is added to it if it is not there yet.
+1. Choose **＋ New transcription** in the library and browse for a recording
+   or paste its path. MP3, FLAC, WAV, Ogg and M4A are supported.
+2. Select the bass you intend to play. The initial setting is four-string
+   EADG with Combined fingering. Four-string drop D (DADG) and five-string
+   BEADG are also available. Tuning stays fixed in every version. If you
+   want the low D in its recorded octave, choose DADG or BEADG. With EADG
+   the draft omits pitches below E1 and the AI may adapt them up an octave.
+3. Check **Then**. The first available choice is selected in order of
+   Astra, Claude, then **Nothing, version 1 only**. Running a pass counts
+   against that account's allowance. A failed pass keeps V1 without trying
+   another agent.
+4. For one song, use **Anything to pay attention to?**. The standing
+   instructions apply to every overhaul. With Astra you can add a cover
+   file or link. If the live arrangement differs, say which details to take
+   from the video, such as right-hand technique or position on the neck.
+5. Choose **Transcribe**. You can close the dialog and follow progress at the
+   top of the library. One transcription runs at a time.
 
-It runs in the background like an overhaul, with its progress at the top of the
-library. One transcription runs at a time. **Cancel** stops it; once version 1
-exists, only the AI pass stops and the song stays. When it is done, **Play** opens
-the newest version and **What changed** shows the overhaul's report.
+The transcriber adds a new run under its `outputs` folder, which the player
+adds to the library if needed. MuScriptor transcribes the separated bass.
+The playable V1 project contains the original mix and the fingered draft.
+A whole-song pass that changes the score creates V2. **Cancel** after V1
+stops the AI pass and keeps the project. **Play** opens the latest available
+version. **What changed** shows the overhaul result when there was a pass.
 
-Requirements:
+If a version fails to open, the player can fall back to the original chart.
+Check the version in Review. For draft warnings about excluded pitches or
+chords, see `*.bass.debug.json` in the run folder. The player currently omits
+these warnings from the completion message.
 
-- The transcriber project beside this one (`..\transcriber_v3`) with its `.venv`.
-  Set `TAB_PLAYER_TRANSCRIBER` to its folder if it lives elsewhere, which the
-  portable build needs.
-- Claude Code (`claude`) installed and signed in. Each pass uses your normal
-  Claude usage. A local fix takes under a minute, a whole-song request a few
-  minutes.
-- For Astra: the Codex CLI (`codex`) installed and signed in with ChatGPT. Each
-  overhaul uses your ChatGPT plan's Codex usage; a whole song has taken about 5% of
-  a five-hour window on the $20 plan.
-- For **New transcription**: the transcriber's models and a CUDA graphics card.
-- Chrome or Edge, with microphone access allowed for the player, for spoken
-  comments. Typing always works.
-- FFmpeg, to make a personal copy.
-- Files opened through **Open song** are played only. Add their folder to the
-  library to review them.
+### Requirements and privacy
 
-Privacy: nothing is sent while you play, search, import or make a copy. Spoken comments are recognised by the browser's speech service, which
-is online in Chrome and Edge. During a Claude pass, the comment text, the surrounding
-notes and numbers measured from the bass stem are sent to Anthropic through
-Claude Code; no audio is uploaded. During an Astra overhaul, the score and the
-excerpts of the recording and bass stem that Astra listens to are sent to OpenAI
-through the Codex CLI. The transcriber README describes the engine, the edit rules
-and the session files.
+Open songs from the library to review them. **Open song** is playback only.
+Install the transcriber with its own `.venv` beside this project as
+`..\transcriber_v3`. Set `TAB_PLAYER_TRANSCRIBER` to its project folder for
+a different location or a portable player.
+
+| Operation | Additional requirements |
+|---|---|
+| New transcription, including V1 alone | FFmpeg, CUDA GPU and the transcriber's models. Follow the transcriber README for setup and model access. |
+| Astra overhaul | Codex CLI (`codex`) signed in with ChatGPT. Uses your Codex allowance. For linked covers, check the transcriber's yt-dlp and JavaScript runtime requirements. |
+| Claude overhaul or **Revise with AI** | Claude Code (`claude`) installed and signed in. Uses your Claude account. |
+| Spoken comments | Chrome or Edge with microphone access. You can always type instead. |
+| Personal copy from another format | FFmpeg for audio conversion. |
+
+Local playback, browsing and copying keep your music on this computer.
+First-time setup and model downloads require network access. Chrome and
+Edge use an online speech service for spoken comments.
+
+A Claude pass sends text, score information and requested audio measurements
+to Anthropic through Claude Code. The audio stays local. An Astra pass sends
+the score, instructions, selected excerpts of the recording and available
+bass stem, and any cover stills it inspects to OpenAI through Codex. For a
+linked cover the transcriber contacts the video site and downloads the
+video locally. Check the transcriber README for session files and settings.
 
 ## Project layout
 

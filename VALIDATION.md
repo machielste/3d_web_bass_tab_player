@@ -1,5 +1,17 @@
 # Validation
 
+## Native AI version replay — 2026-12-19
+
+Replayed 16 published Astra results with parent V1 using the transcriber's
+score reader. Each replay reproduced its saved note snapshot exactly. The
+player's `tabplayer.basstab.read_snapshot` read all 15,840 notes with matching
+IDs, times, lanes, frets, techniques and slides after sorting and excluding
+engine-only flags. One published result used a recovered score with an
+explicitly empty final bar. The sample predates the new `beats.txt` input.
+
+This checked saved data across the two Python environments. It did not
+start an AI pass, exercise the browser or assess musical accuracy.
+
 ## Upgrading, portable build and everyday generation — 2026-12-18
 
 - A copy of a real library (6,300 songs, 856 favorites) opened with the new player
