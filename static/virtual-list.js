@@ -18,3 +18,11 @@ export function formatTime(seconds) {
   const safe = Number.isFinite(seconds) ? Math.max(0, seconds) : 0;
   return `${Math.floor(safe / 60)}:${String(Math.floor(safe % 60)).padStart(2, '0')}`;
 }
+
+// When a song's file was made (seconds since 1970), e.g. "19 Dec 2026"; with
+// `time`, also the time of day. Unknown until the library has checked the file.
+export function formatCreated(seconds, { time = false, locale } = {}) {
+  if (!Number.isFinite(seconds)) return '—';
+  return new Date(seconds * 1000).toLocaleString(locale, { day: 'numeric', month: 'short', year: 'numeric',
+    ...(time ? { hour: '2-digit', minute: '2-digit' } : {}) });
+}

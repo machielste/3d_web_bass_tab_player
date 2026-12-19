@@ -5,14 +5,16 @@ import { SongFolders } from './song-folders.js';
 import { SongPreview } from './song-preview.js';
 import { NewSong } from './transcribe.js';
 import { cover, createRow, updateRow } from './song-row.js';
-import { visibleRange, liveSong, ROW_HEIGHT, PAGE_SIZE, formatTime } from './virtual-list.js';
+import { visibleRange, liveSong, ROW_HEIGHT, PAGE_SIZE, formatCreated, formatTime } from './virtual-list.js';
 
 const SEARCH_DELAY_MS = 120;
 const MAX_CACHED_PAGES = 8;
 const VISIBLE_POLL_MS = 1500, HIDDEN_POLL_MS = 10000;
 const SCAN_REFRESH_MS = 10000;
 const NAVIGATION_KEYS = ['ArrowUp', 'ArrowDown', 'Home', 'End', 'PageDown', 'PageUp'];
-const SORT_NAMES = { title: 'song title', artist: 'artist', tuning: 'tuning', year: 'release year', duration: 'length' };
+const SORT_NAMES = { title: 'song title', artist: 'artist', tuning: 'tuning', year: 'release year', duration: 'length', created: 'creation date' };
+// Columns whose first click puts the newest songs at the top.
+const NEWEST_FIRST = new Set(['created']);
 
 // A song you edited still plays from your own copy when its file is out of reach.
 const playable = song => Boolean(song?.available || song?.personal);
@@ -81,9 +83,10 @@ export class SongLibrary {
     $('overhaul-selected').addEventListener('click', () => { if (playable(this.selected)) { this.stopPreview(); this.overhaul.open(this.selected); } });
   }
 
-  // A column header click: a new column sorts ascending, the same one reverses.
+  // A column header click: a new column sorts ascending (creation dates newest
+  // first), the same one reverses.
   sortBy(key) {
-    this.sort = { key, descending: this.sort.key === key && !this.sort.descending };
+    this.sort = { key, descending: this.sort.key === key ? !this.sort.descending : NEWEST_FIRST.has(key) };
     try { localStorage.setItem('library-sort', `${key}:${this.sort.descending ? 'desc' : 'asc'}`); } catch { /* The current session still works. */ }
     this.showSort();
     this.refresh();
@@ -142,6 +145,7 @@ export class SongLibrary {
     $('selected-year').textContent = song.year || '—';
     $('selected-duration').textContent = formatTime(song.duration);
     $('selected-format').textContent = (song.format || '—') + (song.personal ? ' · your copy' : '');
+    $('selected-created').textContent = formatCreated(song.created, { time: true });
     $('selected-tuning').replaceChildren(...song.tuning.map(name => node('span', 'tuning-note', name)));
     $('selected-file').textContent = fileName(song.path);
     $('selected-file').title = song.path || '';

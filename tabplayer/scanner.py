@@ -63,6 +63,13 @@ def tuning_sort(pitches) -> str | None:
         return None
 
 
+def created_time(stamp: os.stat_result) -> int:
+    """When a file was made, in seconds since 1970: its creation time, or its last
+    change when that is earlier. A file copied from elsewhere is created anew but
+    keeps its change time. Systems that record no creation time give the last change."""
+    return int(min(getattr(stamp, "st_birthtime", stamp.st_mtime), stamp.st_mtime))
+
+
 def search_row(song_id: str) -> int:
     """A song's row in the search index. Finding it by id instead would scan
     the whole index for every song that is indexed again."""
@@ -73,16 +80,17 @@ class Batch:
     """Catalog writes collected during a scan and committed together."""
 
     def __init__(self):
-        self.files, self.memberships, self.started = [], [], time.monotonic()
+        self.files, self.memberships, self.created, self.started = [], [], [], time.monotonic()
 
     def due(self) -> bool:
-        if len(self.files) >= BATCH_FILES or len(self.memberships) >= BATCH_MEMBERSHIPS:
+        if len(self.files) >= BATCH_FILES or len(self.memberships) + len(self.created) >= BATCH_MEMBERSHIPS:
             return True
-        return bool(self.files or self.memberships) and time.monotonic() - self.started > BATCH_SECONDS
+        return bool(self.files or self.memberships or self.created) and time.monotonic() - self.started > BATCH_SECONDS
 
     def clear(self):
         self.files.clear()
         self.memberships.clear()
+        self.created.clear()
         self.started = time.monotonic()
 
 
@@ -175,7 +183,7 @@ class Scanner:
                 file_id, stat = identity(path), link.project.stat()
                 records = [dict(record, song_id=song_id) for record in basstab_metadata(link.project)]
                 self._replace(db, dict(id=file_id, path=path, size=stat.st_size, mtime=stat.st_mtime_ns,
-                                       name=link.project.stem), records, "")
+                                       created=created_time(stat), name=link.project.stem), records, "")
                 db.execute("INSERT OR IGNORE INTO root_files(root,file,present) VALUES (?,?,1)", (PERSONAL_ROOT, file_id))
             self.library.bump_revision(db)
 
@@ -240,6 +248,9 @@ class Scanner:
                     current = (stamp.st_size, stamp.st_mtime_ns, INDEX_VERSION)
                     if previous is None or (previous["size"], previous["mtime"], previous["version"]) != current:
                         batch.files.append(self._read(source, full, file_id, stamp))
+                    elif previous["created"] != created_time(stamp):
+                        # Catalogs from before creation dates get them without reading files again.
+                        batch.created.append((created_time(stamp), file_id))
                     processed.add(full)
                     with self.state_lock:
                         self.progress["checked"] += 1
@@ -276,7 +287,8 @@ class Scanner:
     def _read(self, source: Path, full: str, file_id: str, stamp) -> dict:
         """What to store for a new or changed file. Its `records` are None
         when the file could not be read at all."""
-        entry = dict(id=file_id, path=full, size=stamp.st_size, mtime=stamp.st_mtime_ns, name=source.stem, error="")
+        entry = dict(id=file_id, path=full, size=stamp.st_size, mtime=stamp.st_mtime_ns, created=created_time(stamp),
+                     name=source.stem, error="")
         try:
             entry["records"] = read_metadata(source)
             if not entry["records"]:
@@ -292,12 +304,13 @@ class Scanner:
         return entry
 
     def _commit(self, batch: Batch):
-        if batch.files or batch.memberships:
+        if batch.files or batch.memberships or batch.created:
             with self.library.connect() as db:
                 db.execute("BEGIN IMMEDIATE")
-                changed = bool(batch.memberships)
+                changed = bool(batch.memberships or batch.created)
                 for entry in batch.files:
                     changed |= self._write(db, entry)
+                db.executemany("UPDATE files SET created=? WHERE id=?", batch.created)
                 for root, file in batch.memberships:
                     # A root can be removed while its scan is still in progress.
                     if db.execute("SELECT 1 FROM roots WHERE id=?", (root,)).fetchone():
@@ -330,10 +343,10 @@ class Scanner:
     @staticmethod
     def _replace(db, entry: dict, records: list[dict], error: str):
         file_id = entry["id"]
-        db.execute("INSERT INTO files(id,path,size,mtime,version,error) VALUES (?,?,?,?,?,?) "
+        db.execute("INSERT INTO files(id,path,size,mtime,created,version,error) VALUES (?,?,?,?,?,?,?) "
                    "ON CONFLICT(id) DO UPDATE SET size=excluded.size,mtime=excluded.mtime,"
-                   "version=excluded.version,error=excluded.error",
-                   (file_id, entry["path"], entry["size"], entry["mtime"], INDEX_VERSION, error))
+                   "created=excluded.created,version=excluded.version,error=excluded.error",
+                   (file_id, entry["path"], entry["size"], entry["mtime"], entry["created"], INDEX_VERSION, error))
         # Song ids are stable per file and arrangement, so favorites (kept
         # in their own table) reattach when a song is indexed again.
         old = db.execute("SELECT id FROM songs WHERE file=?", (file_id,)).fetchall()

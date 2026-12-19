@@ -36,7 +36,7 @@ SCHEMA = """
   CREATE TABLE IF NOT EXISTS roots (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL,
     available INTEGER DEFAULT 1, error TEXT DEFAULT '');
   CREATE TABLE IF NOT EXISTS files (id TEXT PRIMARY KEY, path TEXT UNIQUE NOT NULL,
-    size INTEGER, mtime INTEGER, version INTEGER, error TEXT DEFAULT '');
+    size INTEGER, mtime INTEGER, version INTEGER, error TEXT DEFAULT '', created INTEGER);
   CREATE TABLE IF NOT EXISTS root_files (root INTEGER REFERENCES roots(id) ON DELETE CASCADE,
     file TEXT REFERENCES files(id), seen TEXT, present INTEGER DEFAULT 1, PRIMARY KEY(root,file));
   CREATE INDEX IF NOT EXISTS root_files_file ON root_files(file);
@@ -58,14 +58,14 @@ DETACH_FAVORITES = """
   ALTER TABLE favorites_kept RENAME TO favorites;
 """
 ROW_COLUMNS = f"""s.id,s.title,s.artist,s.album,s.year,s.duration,s.tuning,s.format,
-  json_extract(s.metadata,'$.cover') AS cover,f.path,f.size,f.mtime,
+  json_extract(s.metadata,'$.cover') AS cover,f.path,f.size,f.mtime,f.created,
   EXISTS(SELECT 1 FROM root_files WHERE file=s.file AND present=1) AS available,
   EXISTS(SELECT 1 FROM favorites WHERE song=s.id) AS favorite"""
 # Library columns that can be sorted. Ties are always broken by artist and
-# title, and songs without a known year or tuning come last either way.
+# title, and songs without a known year, tuning or creation date come last either way.
 SORTS = {"title": "s.title_sort", "artist": "s.artist_sort", "tuning": "s.tuning_sort",
-         "duration": "s.duration", "year": "s.year"}
-MAY_BE_UNKNOWN = ("tuning", "year")
+         "duration": "s.duration", "year": "s.year", "created": "f.created"}
+MAY_BE_UNKNOWN = ("tuning", "year", "created")
 UNAVAILABLE = dict(title="Unavailable song", artist="", tuning=[], duration=0, available=False)
 
 
@@ -113,6 +113,11 @@ class Library:
                 if "tuning_sort" not in {c["name"] for c in db.execute("PRAGMA table_info(songs)")}:
                     db.execute("ALTER TABLE songs ADD COLUMN tuning_sort TEXT")
                 db.execute("PRAGMA user_version=3")
+            if db.execute("PRAGMA user_version").fetchone()[0] < 4:
+                # When each file was made. The next scan fills it in without reading files again.
+                if "created" not in {c["name"] for c in db.execute("PRAGMA table_info(files)")}:
+                    db.execute("ALTER TABLE files ADD COLUMN created INTEGER")
+                db.execute("PRAGMA user_version=4")
         self.scanner = Scanner(self)
         self.interactive = self.scanner.interactive
 
@@ -273,7 +278,8 @@ class Library:
             args.append(format)
         with self.connect() as db:
             revision = self.revision(db)  # Read first: a change in between only causes one extra reload.
-            return [r[0] for r in db.execute(f"SELECT s.id FROM songs s WHERE {' AND '.join(where)} ORDER BY {order}", args)], revision
+            return [r[0] for r in db.execute(f"SELECT s.id FROM songs s JOIN files f ON s.file=f.id "
+                                             f"WHERE {' AND '.join(where)} ORDER BY {order}", args)], revision
 
     def _rows(self, ids: list[str]) -> dict[str, dict]:
         rows = {}

@@ -395,6 +395,44 @@ class LibraryTests(unittest.TestCase):
         self.assertEqual(order('tuning', True), 'EACFBD')
         self.assertEqual(self.library.page(query='1971')['total'], 2)
 
+    def test_creation_dates_sort_newest_first_with_unknown_dates_last(self):
+        _, metadata = self.catalog({'a': ('Old', 'Band', '', 'a'), 'b': ('New', 'Band', '', 'b'), 'c': ('Middle', 'Band', '', 'c')})
+        # Like files copied here from elsewhere: created just now, last changed years ago.
+        # The earlier of the two counts.
+        for stem, stamp in {'a': 1_600_000_000, 'b': 1_700_000_000, 'c': 1_650_000_000}.items():
+            os.utime(self.folder / f'{stem}.psarc', (stamp, stamp))
+        with patch('tabplayer.scanner.read_metadata', metadata):
+            self.library.scan()
+
+        def order(descending):
+            return [(s['title'], s['created']) for s in self.library.page(sort='created', descending=descending)['items']]
+        self.assertEqual(order(True), [('New', 1_700_000_000), ('Middle', 1_650_000_000), ('Old', 1_600_000_000)])
+        self.assertEqual(order(False), [('Old', 1_600_000_000), ('Middle', 1_650_000_000), ('New', 1_700_000_000)])
+        with self.library.connect() as db:
+            db.execute("UPDATE files SET created=NULL WHERE path LIKE '%b.psarc'")
+        self.assertEqual([title for title, _ in order(True)], ['Middle', 'Old', 'New'])
+        self.assertEqual([title for title, _ in order(False)], ['Old', 'Middle', 'New'])
+
+    def test_catalogs_without_creation_dates_get_them_without_reading_files_again(self):
+        ids, _ = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
+        self.library.close()
+        with self.library.connect() as db:
+            db.execute('ALTER TABLE files DROP COLUMN created')
+            db.execute('PRAGMA user_version=3')
+        reopened = Library(self.base / 'catalog.sqlite3', self.base / 'media')
+        self.assertIsNone(reopened.page()['items'][0]['created'])
+        revision = reopened.status()['revision']
+        with patch('tabplayer.scanner.read_metadata', side_effect=AssertionError('Unchanged files must not be parsed')):
+            reopened.scan()
+            self.assertGreater(reopened.status()['revision'], revision)
+            revision = reopened.status()['revision']
+            reopened.scan()  # Once filled in, an unchanged file changes nothing.
+        self.assertEqual(reopened.status()['revision'], revision)
+        stat = (self.folder / 'a.psarc').stat()
+        expected = int(min(getattr(stat, 'st_birthtime', stat.st_mtime), stat.st_mtime))
+        self.assertEqual([(s['id'], s['created']) for s in reopened.page()['items']], [(ids['Song/Band'], expected)])
+        reopened.close()
+
     def test_catalogs_without_release_years_are_migrated_and_files_read_again(self):
         ids, metadata = self.catalog({'a': ('Song', 'Band', 'SongKey', 'urn:x:song_bass')})
         self.library.close()

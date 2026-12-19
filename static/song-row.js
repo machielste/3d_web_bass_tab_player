@@ -1,5 +1,5 @@
 import { node } from './dom.js';
-import { formatTime } from './virtual-list.js';
+import { formatCreated, formatTime } from './virtual-list.js';
 
 export function cover(song, className) {
   const element = node('div', `cover ${className}`);
@@ -32,9 +32,11 @@ export function createRow(song, index, handlers) {
   const favorite = node('button', 'favorite-button');
   favorite.type = 'button';
   favorite.addEventListener('click', event => { event.stopPropagation(); handlers.onFavorite(); });
+  const created = node('span', 'row-created', formatCreated(song.created));
+  created.title = formatCreated(song.created, { time: true });
   row.append(cover(song, 'row-cover'), info, node('span', 'row-tuning', song.tuning.join(' ')),
     node('span', 'row-year', song.year ? String(song.year) : '—'),
-    node('span', 'row-duration', formatTime(song.duration)), favorite);
+    node('span', 'row-duration', formatTime(song.duration)), created, favorite);
   row.classList.toggle('unavailable', !(song.available || song.personal));
   row.addEventListener('click', handlers.onSelect);
   row.addEventListener('dblclick', handlers.onPlay);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { visibleRange, liveSong, ROW_HEIGHT } from '../static/virtual-list.js';
+import { visibleRange, liveSong, formatCreated, ROW_HEIGHT } from '../static/virtual-list.js';
 
 test('a large library mounts only the viewport and a small overscan', () => {
   for (const total of [5000, 100000]) {
@@ -25,4 +25,13 @@ test('a reused row acts on the refreshed song, not the record it was built from'
   // While its page is reloading, or once another song holds that index, the row keeps its own song.
   assert.equal(liveSong(undefined, built), built);
   assert.equal(liveSong({ id: 'b', favorite: true }, built), built);
+});
+
+test('creation dates show the day in a row and the time as well for the selected song', () => {
+  const seconds = new Date(2026, 11, 19, 17, 58).getTime() / 1000;
+  assert.equal(formatCreated(seconds, { locale: 'en-GB' }), '19 Dec 2026');
+  assert.equal(formatCreated(seconds, { time: true, locale: 'en-GB' }), '19 Dec 2026, 17:58');
+  // Not known yet: a catalog from before creation dates, until its next folder check.
+  assert.equal(formatCreated(null), '—');
+  assert.equal(formatCreated(undefined), '—');
 });
