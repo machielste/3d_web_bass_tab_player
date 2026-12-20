@@ -106,10 +106,32 @@ export function slideTarget(note) {
   return note.slide_to ?? note.slide_unpitched_to ?? null;
 }
 
-// The points a pitched slide passes before its target, as shares of the note.
-// Unpitched slides have none.
+// The points a slide passes before its target, as shares of the note. Before an
+// unpitched target they are pitched: the slide holds or reaches each of them,
+// then trails off from the last one without a pitch to land on.
 export function slidePath(note) {
-  return note.slide_to != null && note.slide_path?.length ? note.slide_path : null;
+  return slideTarget(note) !== null && note.slide_path?.length ? note.slide_path : null;
+}
+
+// The fret an unpitched slide trails off from: its last point, else its own fret.
+export function trailStart(note) {
+  const path = slidePath(note);
+  return path ? path[path.length - 1].fret : note.fret;
+}
+
+// When an unpitched slide starts to trail off. Until then its pitch is definite.
+export function trailTime(note) {
+  const path = slidePath(note);
+  return path ? note.time + (note.end - note.time) * path[path.length - 1].at : note.time;
+}
+
+// Which way an unpitched slide trails off: the last step alone decides, so a slide
+// from 7 down to 2 that trails off towards 3 points up. An imported trail that
+// would not move falls back to the note's own fret.
+export function trailDirection(note) {
+  const target = slideTarget(note), from = trailStart(note);
+  if (target !== from) return target > from ? 'slide_up' : 'slide_down';
+  return target >= note.fret ? 'slide_up' : 'slide_down';
 }
 
 // Where a sliding note's head is at a time. The fret moves in straight lines from
@@ -157,7 +179,7 @@ export function noteAppearance(note, landed = false) {
   const target = slideTarget(note);
   let slideEnd = null;
   if (note.slide_to != null) slideEnd = landed ? null : fretLabel(note.slide_to);
-  else if (target !== null) slideEnd = target >= note.fret ? 'slide_up' : 'slide_down';
+  else if (target !== null) slideEnd = trailDirection(note);
   return {
     label: ghost && !chip ? '×' : fretLabel(note.fret),
     ghost,

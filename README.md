@@ -114,8 +114,10 @@ uv run --locked --group build python scripts/build_portable.py
   the same techniques as Rocksmith songs and play without the transcriber.
   Version 2 adds hammer-ons and pull-offs, shown as H and P on the note the
   fretting hand sounds (open strings included), and slides whose trail bends
-  where they wait, arrive early, hold or turn back. Review versions may use both
-  over a version 1 project. The library
+  where they wait, arrive early, hold or turn back. An unpitched slide can also
+  hold or move between frets first; its trail then leaves the last of them and
+  ends on an arrow in the direction of that last stretch, never on a fret
+  number. Review versions may use all of these over a version 1 project. The library
   reads only their manifest while scanning. The format is described in the transcriber's
   `docs/basstab-format.md`. `tests/fixtures/basstab_contract.json` is the same
   file in both repositories.
@@ -214,7 +216,8 @@ well, you can skip revisions.
    default** restores the built-in text.
 
 Passes can also mark ghost notes, slap, pop, palm mutes, harmonics, hammer-ons,
-pull-offs and slides, including slides that wait, arrive early or scoop back.
+pull-offs and slides, including slides that wait, arrive early or scoop back,
+and slides that hold a fret before trailing off without a target pitch.
 **Cancel this pass** stops a running one; nothing is saved unless a pass finishes.
 **Save v3 as a file** downloads the version you are viewing as a `.basstab` of its
 own, with the recording.

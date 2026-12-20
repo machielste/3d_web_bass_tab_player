@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, noteAppearance, noteAppearances, slideCorners, slideTarget
+  TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, noteAppearance, noteAppearances, slideCorners, slideTarget,
+  trailDirection, trailStart, trailTime
 } from '../static/note-techniques.js';
 import { HandPositionTrack, NoteIndex } from '../static/timeline.js';
 
@@ -129,14 +130,53 @@ test('a slide path waits, arrives early, holds and turns back, and seeking lands
   const scoop = { time: 0, end: 4, fret: 7, slide_to: 7, slide_path: [{ at: .25, fret: 9 }, { at: .5, fret: 7 }] };
   assert.deepEqual([0, .5, 1, 1.5, 2, 3, 4].map(time => fretAt(scoop, time)), [7, 8, 9, 8, 7, 7, 7]);
   assert.deepEqual(slideCorners(scoop), [[0, 7], [1, 9], [2, 7], [4, 7]]);
-  // Old single-target slides are unchanged, and an unpitched slide ignores a path.
+  // Old single-target slides are unchanged, and so are unpitched slides without points.
   assert.deepEqual(slideCorners({ time: 1, end: 3, fret: 5, slide_to: 9 }), [[1, 5], [3, 9]]);
-  const trail = { time: 0, end: 4, fret: 5, slide_unpitched_to: 9, slide_path: [{ at: .5, fret: 12 }] };
+  const trail = { time: 0, end: 4, fret: 5, slide_unpitched_to: 9 };
   assert.equal(fretAt(trail, 2), 7);
+  assert.deepEqual(slideCorners(trail), [[0, 5], [4, 9]]);
   // The hand follows the scoop up and back, wherever playback starts.
   const track = new HandPositionTrack([{ ...scoop, time: 10, end: 18, fret: 3, slide_to: 3,
     slide_path: [{ at: .25, fret: 15 }, { at: .5, fret: 3 }], string: 0 }]);
   const top = track.startAt(12);
   assert.ok(top > track.startAt(10) + 6 && top > track.startAt(16) + 6);
   assert.equal(track.startAt(12), top);
+});
+
+test('an unpitched slide holds or moves at its points, then trails off the way its last step goes', () => {
+  // E7 held for 40% of the note, then trailing down towards 1, as Astra wrote it.
+  const hold = { time: 0, end: 4, fret: 7, string: 0, slide_unpitched_to: 1, slide_path: [{ at: .4, fret: 7 }] };
+  assert.deepEqual([-1, 0, 1, 1.6, 2.8, 4, 5].map(time => fretAt(hold, time)), [7, 7, 7, 7, 4, 1, 1]);
+  assert.deepEqual([trailStart(hold), trailTime(hold), trailDirection(hold)], [7, 1.6, 'slide_down']);
+  assert.deepEqual(slideCorners(hold), [[0, 7], [1.6, 7], [4, 1]]);
+  // Held on 7, down to 2, then trailing up towards 3: the last step sets the arrow.
+  const turn = { time: 0, end: 4, fret: 7, string: 0, slide_unpitched_to: 3,
+    slide_path: [{ at: .25, fret: 7 }, { at: .7, fret: 2 }] };
+  assert.deepEqual([1, 2.8, 4].map(time => Math.round(fretAt(turn, time) * 1e9) / 1e9), [7, 2, 3]);
+  assert.equal(noteAppearance(turn).slideEnd, 'slide_up');
+  assert.equal(noteAppearance(hold).slideEnd, 'slide_down');
+  // Neither shows a destination fret, only the arrow.
+  assert.deepEqual([noteAppearance(turn).label, noteAppearance(turn).icons], ['7', []]);
+  // Without points the direction is from the note's own fret, as before.
+  assert.equal(noteAppearance({ time: 0, end: 1, fret: 7, slide_unpitched_to: 3 }).slideEnd, 'slide_down');
+  assert.equal(noteAppearance({ time: 0, end: 1, fret: 3, slide_unpitched_to: 7 }).slideEnd, 'slide_up');
+  // An imported trail that would not move falls back to the note's fret.
+  assert.equal(trailDirection({ time: 0, end: 1, fret: 7, slide_unpitched_to: 2, slide_path: [{ at: .5, fret: 2 }] }),
+    'slide_down');
+  // A hammer-on into a held trail keeps its letter and gets the arrow.
+  assert.deepEqual(noteAppearance({ ...hold, techniques: ['hammer_on'] }).icons, ['hammer_on']);
+});
+
+test('the hand follows a held trail and its turn, wherever playback starts', () => {
+  const turn = { time: 10, end: 18, fret: 12, string: 0, slide_unpitched_to: 15,
+    slide_path: [{ at: .25, fret: 12 }, { at: .6, fret: 2 }] };
+  const track = new HandPositionTrack([turn]);
+  const held = track.startAt(11.5), low = track.startAt(14.9);
+  assert.ok(held > low + 6, 'the hold stays high, the turn goes low');
+  assert.ok(track.startAt(17.9) > low + 3, 'the trail climbs again');
+  track.startAt(17.9);
+  assert.equal(track.startAt(11.5), held);
+  assert.equal(track.startAt(14.9), low);
+  const index = new NoteIndex([turn]);
+  assert.deepEqual(index.visible(15, 3), [turn]);
 });

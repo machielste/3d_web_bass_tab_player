@@ -236,3 +236,37 @@ test('hammer-on and pull-off letters sit on the destination, also on an open str
   const open = drawnLabels(highway).find(label => label.text === 'pull_off');
   assert.ok(Math.abs(open.x - (highway.handTrack.startAt(1.4) + 2)) < .3);
 });
+
+test('an unpitched trail holds, turns and ends on an arrow, not a fret, also after seeks', () => {
+  // E7 held to 11 s, down to 2 at 12.8 s, then trailing up towards 3.
+  const turn = { time: 10, end: 14, fret: 7, string: 0, slide_unpitched_to: 3,
+    slide_path: [{ at: .25, fret: 7 }, { at: .7, fret: 2 }] };
+  const highway = highwayFor([turn]);
+  assert.equal(highway.tailsPerNote, 3);
+  const matrix = new THREE.Matrix4();
+  const ends = index => {
+    highway.tails.getMatrixAt(index, matrix);
+    return [.5, -.5].map(z => new THREE.Vector3(0, 0, z).applyMatrix4(matrix));
+  };
+  const cases = { 9: [7, '7'], 10.5: [7, '7'], 12: [7 - 5 / 1.8, '4'], 13.4: [2.5, '2'], 10.6: [7, '7'] };
+  for (const [time, [fret, label]] of Object.entries(cases).map(([t, v]) => [Number(t), v])) {
+    highway.render(time);
+    const head = endpoint(highway.heads, 0);
+    assert.ok(Math.abs(head.x - fret) < 1e-6, `head at ${time}`);
+    // The head counts frets while the pitch is definite, then keeps the fret it trails from.
+    const texts = drawnLabels(highway).map(drawn => drawn.text);
+    assert.equal(texts[0], label, `label at ${time}`);
+    assert.ok(!texts.includes('3'), 'no destination fret is printed');
+    // One piece per stretch still ahead, joined end to end.
+    const headTime = Math.max(time, 10), tailEnd = Math.min(time + highway.timing.spawnSeconds, 14);
+    const pieces = 1 + [11, 12.8].filter(point => point > headTime && point < tailEnd).length;
+    assert.equal(highway.tails.count, pieces, `pieces at ${time}`);
+    for (let i = 1; i < pieces; i++) assert.ok(ends(i - 1)[1].distanceTo(ends(i)[0]) < 1e-3);
+    if (tailEnd === 14) assert.ok(Math.abs(ends(pieces - 1)[1].x - 3) < 1e-3, `trail end at ${time}`);
+  }
+  // Two seconds ahead, the trail ends on an up arrow at fret 3.
+  highway.render(12);
+  const arrow = drawnLabels(highway).find(drawn => drawn.text === 'slide_up');
+  assert.ok(arrow && Math.abs(arrow.x - 3) < 1e-3);
+  assert.ok(!drawnLabels(highway).some(drawn => drawn.text === 'slide_down'));
+});

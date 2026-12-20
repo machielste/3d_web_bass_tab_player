@@ -205,21 +205,26 @@ def read_note(raw, index: int, string_count: int) -> dict:
     for key in ("slide_to", "slide_unpitched_to"):
         if raw.get(key) is not None:  # Fret zero is a valid target.
             note[key] = fret(raw[key], f"note {name} {key}")
-    path = slide_path(raw.get("slide_path"), name, raw.get("slide_to") is not None)
+    path = slide_path(raw.get("slide_path"), name,
+                      raw.get("slide_to") is not None or raw.get("slide_unpitched_to") is not None)
     if path:
         note["slide_path"] = path
     return note
 
 
-def slide_path(value, name: str, pitched: bool) -> list[dict]:
-    """Points a pitched slide passes before its target: a share of the note and a fret each."""
+def slide_path(value, name: str, slides: bool) -> list[dict]:
+    """Points a slide passes before its target: a share of the note and a fret each.
+
+    Before an unpitched target the points are pitched, and the slide trails off
+    from the last one towards the target.
+    """
     if value is None or value == []:
         return []
     what = f"BassTab note {name} slide_path"
     if not isinstance(value, list) or len(value) > MAX_SLIDE_POINTS:
         raise ImportFailure(f"{what} must be a list of at most {MAX_SLIDE_POINTS} points.")
-    if not pitched:
-        raise ImportFailure(f"{what} needs a slide_to, where the slide ends.")
+    if not slides:
+        raise ImportFailure(f"{what} needs a slide_to or slide_unpitched_to, where the slide ends.")
     points = []
     for point in value:
         if not isinstance(point, dict):

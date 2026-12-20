@@ -9,7 +9,7 @@ import { DisplayWatcher, renderResolution, resolutionMode } from './render-resol
 import { ScreenLines } from './screen-lines.js';
 import {
   CHIP_TECHNIQUES, TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, fretLabel, noteAppearances, slidePath,
-  slideTarget
+  slideTarget, trailStart, trailTime
 } from './note-techniques.js';
 
 const ROAD_SEGMENTS = 96;
@@ -374,8 +374,11 @@ export class Highway {
     const labelHeight = .4 * size, icons = appearance.icons, chip = appearance.chip;
     let label = open ? null : appearance.label;
     // A pitched slide's head counts the frets it passes; open strings show none.
-    if (note.slide_to != null && note.end > note.time && note.time <= time && label !== '×') {
-      const fret = Math.round(x);
+    // An unpitched slide with points counts them too, then keeps the fret it
+    // trails off from, since the trail has no pitch to count.
+    if (target !== null && note.end > note.time && note.time <= time && label !== '×'
+        && (note.slide_to != null || slidePath(note))) {
+      const fret = note.slide_to != null || time < trailTime(note) ? Math.round(x) : trailStart(note);
       label = fret === 0 ? null : this.fretText[fret];
     }
     let iconsWidth = 0;
