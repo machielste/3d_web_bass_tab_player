@@ -453,3 +453,6 @@ centered principal point are assumptions; a single annotated frame does not
 identify Rocksmith's exact internal camera. The runtime constants live in
 `static/timeline.js`; a regression check projects their four road corners back
 onto the measured reference coordinates. No reference screenshots are bundled.
+
+
+
