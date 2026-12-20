@@ -190,3 +190,49 @@ test('a plain note has a standard width; marks widen a note, centred on its fret
   assert.ok(slap > plain && Math.abs(slap - slapGhost) < 1e-9, 'the chip takes the place of the mark');
   assert.ok(popGhost > slapGhost && slapGhost < plain + .23, 'narrower than a note with a tab');
 });
+
+test('a slide path bends its trail at each point and keeps the head on it after seeks', () => {
+  const scoop = { time: 10, end: 14, fret: 7, string: 1, slide_to: 7,
+    slide_path: [{ at: .25, fret: 11 }, { at: .5, fret: 7 }] };
+  const plain = { time: 20, end: 22, fret: 3, string: 0, slide_to: 5 };
+  const highway = highwayFor([scoop, plain]);
+  assert.equal(highway.tailsPerNote, 3);
+  assert.ok(highway.tails.instanceMatrix.count >= highway.capacity * 3);
+  const spacing = highway.timing.spacing, matrix = new THREE.Matrix4();
+  const ends = index => {
+    highway.tails.getMatrixAt(index, matrix);
+    return [.5, -.5].map(z => new THREE.Vector3(0, 0, z).applyMatrix4(matrix));
+  };
+  for (const time of [9, 10.5, 11.5, 13, 10.5]) {
+    highway.render(time);
+    const head = endpoint(highway.heads, 0);
+    const expected = { 9: 7, 10.5: 9, 11.5: 9, 13: 7 }[time];
+    assert.ok(Math.abs(head.x - expected) < 1e-6, `head at ${time}`);
+    // Pieces join end to end from the head to the end, one per stretch still ahead.
+    const pieces = Array.from({ length: highway.tails.count }, (_, i) => ends(i));
+    assert.equal(pieces.length, { 9: 3, 10.5: 3, 11.5: 2, 13: 1 }[time]);
+    assert.ok(Math.abs(pieces[0][0].x - head.x) < 1e-6 && Math.abs(pieces[0][0].z - head.z) < 1e-6);
+    for (let i = 1; i < pieces.length; i++) {
+      assert.ok(pieces[i - 1][1].distanceTo(pieces[i][0]) < 1e-3, `joined at ${time}`);  // Float32 matrices.
+    }
+    const last = pieces.at(-1)[1];
+    assert.ok(Math.abs(last.x - 7) < 1e-3 && Math.abs(last.z - Math.max(time - 14, -highway.timing.spawnSeconds) * spacing) < 1e-3);
+  }
+  // The point at a quarter of the note reaches fret 11 at 11 s.
+  highway.render(10);
+  assert.ok(Math.abs(ends(0)[1].x - 11) < 1e-3 && Math.abs(ends(0)[1].z + spacing) < 1e-3);
+});
+
+test('hammer-on and pull-off letters sit on the destination, also on an open string', () => {
+  const notes = [{ time: 1, end: 1.2, fret: 2, string: 1, techniques: ['pop'] },
+    { time: 1.2, end: 1.4, fret: 4, string: 1, techniques: ['hammer_on'] },
+    { time: 1.4, end: 1.8, fret: 0, string: 1, techniques: ['pull_off'] }];
+  const highway = highwayFor(notes);
+  highway.render(1);
+  const texts = drawnLabels(highway).map(label => label.text);
+  assert.deepEqual(texts.filter(text => ['pop', 'hammer_on', 'pull_off'].includes(text)).sort(),
+    ['hammer_on', 'pop', 'pull_off']);
+  assert.ok(highway.noteLabels.count <= highway.noteLabels.mesh.geometry.attributes.labelPosition.count);
+  const open = drawnLabels(highway).find(label => label.text === 'pull_off');
+  assert.ok(Math.abs(open.x - (highway.handTrack.startAt(1.4) + 2)) < .3);
+});

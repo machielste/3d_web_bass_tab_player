@@ -17,7 +17,7 @@ from pathlib import Path
 
 from .chart import MAX_FRET, ImportFailure, finish_chart, string_names
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSIONS = (1, 2)  # Version 2 adds hammer-ons, pull-offs and slide paths.
 MANIFEST_LIMIT = 1024 * 1024
 SCORE_LIMIT = 32 * 1024 * 1024
 AUDIO_LIMIT = 1024 * 1024 * 1024
@@ -27,7 +27,10 @@ FLAC_MAGIC = b"fLaC"
 DAMAGED = (zipfile.BadZipFile, zlib.error, EOFError, NotImplementedError, RuntimeError)
 DAMAGED_MESSAGE = "This BassTab file is damaged. Export it again, or use another copy."
 # The names note-techniques.js draws, in the order the Rocksmith reader lists them.
-TECHNIQUES = ("slap", "pop", "ghost", "harmonic", "pinch_harmonic", "palm_mute", "bend")
+TECHNIQUES = ("slap", "pop", "ghost", "harmonic", "pinch_harmonic", "palm_mute", "bend",
+              "hammer_on", "pull_off")
+VERSION_2_TECHNIQUES = {"hammer_on", "pull_off"}
+MAX_SLIDE_POINTS = 16
 
 
 def basstab_metadata(path: Path) -> list[dict]:
@@ -52,7 +55,8 @@ def read_basstab(path: Path, destination: Path) -> dict:
             manifest = read_manifest(archive)
             tuning = read_tuning(manifest)
             score = read_json(archive, entry_name(manifest, "score_entry"), SCORE_LIMIT)
-            beats, notes = read_beats(score), read_notes(score, len(tuning))
+            beats = read_beats(score)
+            notes = read_notes(score, len(tuning), manifest["schema_version"])
             audio_name = extract_audio(archive, entry_name(manifest, "audio_entry"), destination)
     except DAMAGED:
         raise ImportFailure(DAMAGED_MESSAGE) from None
@@ -108,7 +112,7 @@ def read_manifest(archive: zipfile.ZipFile) -> dict:
     if manifest.get("format") != "basstab":
         raise ImportFailure("This is not a BassTab project: its manifest has another format.")
     version = manifest.get("schema_version")
-    if not is_int(version) or version != SCHEMA_VERSION:
+    if not is_int(version) or version not in SCHEMA_VERSIONS:
         raise ImportFailure(f"This player cannot read BassTab schema_version {version}. A newer player may be needed.")
     for key in ("title", "arrangement"):
         if not is_text(manifest.get(key)):
@@ -159,13 +163,19 @@ def read_beats(score: dict) -> list[dict]:
     return beats
 
 
-def read_notes(score: dict, string_count: int) -> list[dict]:
+def read_notes(score: dict, string_count: int, schema_version: int = SCHEMA_VERSIONS[-1]) -> list[dict]:
+    """Review snapshots have no manifest and are read as the newest version."""
     raw_notes = score.get("notes")
     if not isinstance(raw_notes, list) or not raw_notes:
         raise ImportFailure("The BassTab score contains no notes.")
     notes = [read_note(raw, index, string_count) for index, raw in enumerate(raw_notes, start=1)]
     if len({note["id"] for note in notes}) != len(notes):
         raise ImportFailure("Every BassTab note needs its own id.")
+    if schema_version < 2:
+        for note in notes:
+            if "slide_path" in note or VERSION_2_TECHNIQUES & set(note.get("techniques", ())):
+                raise ImportFailure(f"BassTab note {note['id']} uses hammer-ons, pull-offs or slide paths, "
+                                    "which need schema_version 2.")
     # finish_chart sorts by time, lane and fret; the id settles any remaining tie.
     return sorted(notes, key=lambda note: note["id"])
 
@@ -195,7 +205,32 @@ def read_note(raw, index: int, string_count: int) -> dict:
     for key in ("slide_to", "slide_unpitched_to"):
         if raw.get(key) is not None:  # Fret zero is a valid target.
             note[key] = fret(raw[key], f"note {name} {key}")
+    path = slide_path(raw.get("slide_path"), name, raw.get("slide_to") is not None)
+    if path:
+        note["slide_path"] = path
     return note
+
+
+def slide_path(value, name: str, pitched: bool) -> list[dict]:
+    """Points a pitched slide passes before its target: a share of the note and a fret each."""
+    if value is None or value == []:
+        return []
+    what = f"BassTab note {name} slide_path"
+    if not isinstance(value, list) or len(value) > MAX_SLIDE_POINTS:
+        raise ImportFailure(f"{what} must be a list of at most {MAX_SLIDE_POINTS} points.")
+    if not pitched:
+        raise ImportFailure(f"{what} needs a slide_to, where the slide ends.")
+    points = []
+    for point in value:
+        if not isinstance(point, dict):
+            raise ImportFailure(f"{what} points need an at and a fret.")
+        at = point.get("at")
+        if not is_number(at) or not 0 < at < 1:
+            raise ImportFailure(f"{what} at must be a share of the note between 0 and 1.")
+        if points and at <= points[-1]["at"]:
+            raise ImportFailure(f"{what} points must follow each other in time.")
+        points.append({"at": float(at), "fret": fret(point.get("fret"), f"note {name} slide_path fret")})
+    return points
 
 
 def is_text(value) -> bool:

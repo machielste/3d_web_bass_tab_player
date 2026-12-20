@@ -203,7 +203,9 @@ export class Overhaul {
     });
     const notes = done ? [result.media && `Could inspect: ${result.media}`, result.missing && `Missed: ${result.missing}`,
       result.rejected_lines?.length && `${result.rejected_lines.length} bars could not be read and were left as they were.`,
-      result.protected?.length && 'Notes you asked for were kept.'].filter(Boolean) : [];
+      result.protected?.length && 'Notes you asked for were kept.',
+      result.unlinked_marks?.length && `${result.unlinked_marks.length} hammer-on or pull-off marks had no matching note before them and were left off.`
+    ].filter(Boolean) : [];
     $('overhaul-notes').replaceChildren(...notes.map(text => node('p', 'muted', text)));
     if (result.version) this.seen.add(job.id);
   }

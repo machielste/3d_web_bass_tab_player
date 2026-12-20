@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, noteAppearance, noteAppearances, slideTarget
+  TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, noteAppearance, noteAppearances, slideCorners, slideTarget
 } from '../static/note-techniques.js';
 import { HandPositionTrack, NoteIndex } from '../static/timeline.js';
 
@@ -101,4 +101,42 @@ test('seeking into a long slide retains its trail and moves the hand corridor al
   const mid = track.startAt(6);
   track.startAt(10);
   assert.equal(track.startAt(6), mid);
+});
+
+test('hammer-ons and pull-offs print H and P on the note they arrive at, open strings too', () => {
+  assert.deepEqual(noteAppearance({ fret: 9, techniques: ['hammer_on'] }).icons, ['hammer_on']);
+  assert.deepEqual(noteAppearance({ fret: 7, techniques: ['palm_mute', 'pull_off'] }).icons, ['pull_off', 'palm_mute']);
+  const open = noteAppearance({ fret: 0, techniques: ['pull_off'] });
+  assert.deepEqual([open.label, open.icons], [null, ['pull_off']]);
+  // A hammer-on that slides keeps both marks: the letter and the trail.
+  assert.deepEqual(noteAppearance({ time: 1, end: 2, fret: 5, techniques: ['hammer_on'], slide_to: 7 }),
+    { label: '5', ghost: false, harmonic: false, icons: ['hammer_on'], chip: null, slideEnd: '7' });
+  const calls = [];
+  const context = new Proxy({}, {
+    get: (target, name) => (name in target ? target[name] : (...args) => calls.push([name, ...args])),
+    set: (target, name, value) => { target[name] = value; return true; }
+  });
+  drawIcon(context, 'hammer_on', 64, 49);
+  drawIcon(context, 'pull_off', 64, 49);
+  assert.deepEqual(calls.filter(([name]) => name === 'fillText').map(([, text]) => text), ['H', 'P']);
+});
+
+test('a slide path waits, arrives early, holds and turns back, and seeking lands on it', () => {
+  const wait = { time: 10, end: 14, fret: 5, slide_to: 9, slide_path: [{ at: .5, fret: 5 }] };
+  assert.deepEqual([9, 11, 12, 13, 14, 15].map(time => fretAt(wait, time)), [5, 5, 5, 7, 9, 9]);
+  const early = { time: 10, end: 14, fret: 5, slide_to: 7, slide_path: [{ at: .25, fret: 7 }] };
+  assert.deepEqual([10, 10.5, 11, 13].map(time => fretAt(early, time)), [5, 6, 7, 7]);
+  const scoop = { time: 0, end: 4, fret: 7, slide_to: 7, slide_path: [{ at: .25, fret: 9 }, { at: .5, fret: 7 }] };
+  assert.deepEqual([0, .5, 1, 1.5, 2, 3, 4].map(time => fretAt(scoop, time)), [7, 8, 9, 8, 7, 7, 7]);
+  assert.deepEqual(slideCorners(scoop), [[0, 7], [1, 9], [2, 7], [4, 7]]);
+  // Old single-target slides are unchanged, and an unpitched slide ignores a path.
+  assert.deepEqual(slideCorners({ time: 1, end: 3, fret: 5, slide_to: 9 }), [[1, 5], [3, 9]]);
+  const trail = { time: 0, end: 4, fret: 5, slide_unpitched_to: 9, slide_path: [{ at: .5, fret: 12 }] };
+  assert.equal(fretAt(trail, 2), 7);
+  // The hand follows the scoop up and back, wherever playback starts.
+  const track = new HandPositionTrack([{ ...scoop, time: 10, end: 18, fret: 3, slide_to: 3,
+    slide_path: [{ at: .25, fret: 15 }, { at: .5, fret: 3 }], string: 0 }]);
+  const top = track.startAt(12);
+  assert.ok(top > track.startAt(10) + 6 && top > track.startAt(16) + 6);
+  assert.equal(track.startAt(12), top);
 });

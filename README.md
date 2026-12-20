@@ -109,9 +109,13 @@ uv run --locked --group build python scripts/build_portable.py
   or Ogg backing audio. Bar-level tempos, time signatures and tied durations are
   retained. General ToneLib compatibility is not yet claimed: second voices,
   repeats, dotted notes, tuplets and audio alignment edits are outside this POC.
-- BassTab `.basstab` projects from the bass transcriber, schema version 1: a ZIP
-  with four- or five-string notes in seconds and the original FLAC. They show the
-  same techniques as Rocksmith songs and play without the transcriber. The library
+- BassTab `.basstab` projects from the bass transcriber, schema versions 1 and 2:
+  a ZIP with four- or five-string notes in seconds and the original FLAC. They show
+  the same techniques as Rocksmith songs and play without the transcriber.
+  Version 2 adds hammer-ons and pull-offs, shown as H and P on the note the
+  fretting hand sounds (open strings included), and slides whose trail bends
+  where they wait, arrive early, hold or turn back. Review versions may use both
+  over a version 1 project. The library
   reads only their manifest while scanning. The format is described in the transcriber's
   `docs/basstab-format.md`. `tests/fixtures/basstab_contract.json` is the same
   file in both repositories.
@@ -209,7 +213,8 @@ well, you can skip revisions.
    "prefer positions 5–9" or "leave the slap section alone". **Reset to
    default** restores the built-in text.
 
-Passes can also mark ghost notes, slap, pop, palm mutes, harmonics and slides.
+Passes can also mark ghost notes, slap, pop, palm mutes, harmonics, hammer-ons,
+pull-offs and slides, including slides that wait, arrive early or scoop back.
 **Cancel this pass** stops a running one; nothing is saved unless a pass finishes.
 **Save v3 as a file** downloads the version you are viewing as a `.basstab` of its
 own, with the recording.

@@ -8,7 +8,8 @@ import { RenderQuality } from './render-loop.js';
 import { DisplayWatcher, renderResolution, resolutionMode } from './render-resolution.js';
 import { ScreenLines } from './screen-lines.js';
 import {
-  CHIP_TECHNIQUES, TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, fretLabel, noteAppearances, slideTarget
+  CHIP_TECHNIQUES, TECHNIQUE_ICONS, chipGlyph, drawChip, drawIcon, fretAt, fretLabel, noteAppearances, slidePath,
+  slideTarget
 } from './note-techniques.js';
 
 const ROAD_SEGMENTS = 96;
@@ -110,7 +111,10 @@ export class Highway {
     this.cameraFollow = new CameraFollow();
     this.lastTime = null;
     this.colors = chart.strings.length === 5 ? FIVE_COLORS : COLORS;
-    this.maxFret = Math.max(24, chart.notes.reduce((maximum, n) => Math.max(maximum, n.fret, slideTarget(n) ?? 0), 0));
+    this.maxFret = Math.max(24, chart.notes.reduce((maximum, n) => Math.max(maximum, n.fret, slideTarget(n) ?? 0,
+      ...(slidePath(n) ?? []).map(point => point.fret)), 0));
+    // A slide with a path draws one sustain piece per stretch between its points.
+    this.tailsPerNote = chart.notes.reduce((maximum, n) => Math.max(maximum, 1 + (slidePath(n)?.length ?? 0)), 1);
     this.fretText = Array.from({ length: this.maxFret + 1 }, (_, fret) => String(fret));
     this.appearances = noteAppearances(chart.notes);
     this.highlights = new Map();
@@ -215,7 +219,8 @@ export class Highway {
     this.noteLabels?.dispose();
     this.capacity = capacity;
     this.heads = new THREE.InstancedMesh(this.box, fadingMaterial(this.timing), capacity * HEAD_PARTS);
-    this.tails = new THREE.InstancedMesh(this.box, fadingMaterial(this.timing, { opacity: .42, depthWrite: false }), capacity);
+    this.tails = new THREE.InstancedMesh(this.box, fadingMaterial(this.timing, { opacity: .42, depthWrite: false }),
+      capacity * this.tailsPerNote);
     this.beatMesh = new THREE.InstancedMesh(this.box,
       new THREE.MeshBasicMaterial({ transparent: true, opacity: .4, depthWrite: false }), MAX_BEATS);
     this.noteLabels = new LabelBatch(this.atlas, capacity * this.labelsPerNote);
@@ -422,13 +427,26 @@ export class Highway {
       }
     }
     if (note.end - Math.max(time, note.time) <= (target === null ? .09 : 0)) return;
-    // The sustain: from the head to the note's end, or to the horizon.
+    // The sustain: from the head to the note's end, or to the horizon. A slide
+    // with a path bends at each of its points that lies ahead of the head.
     const tailEnd = Math.min(time + spawnSeconds, note.end);
     const tailZ = noteDepth(tailEnd, time, spacing);
     const tailX = target === null ? x : fretAt(note, tailEnd);
-    const dx = x - tailX, dz = z - tailZ;
-    this.instance(this.tails, this.tails.count++, (x + tailX) / 2, y, (z + tailZ) / 2,
-      open ? HAND_SPAN - .1 : target === null ? .12 : .18, .045, Math.max(.01, Math.hypot(dx, dz)), color, Math.atan2(dx, dz));
+    const dz = z - tailZ, tailWidth = open ? HAND_SPAN - .1 : target === null ? .12 : .18;
+    const path = slidePath(note);
+    let fromX = x, fromZ = z;
+    if (path) {
+      const headTime = Math.max(time, note.time), span = note.end - note.time;
+      for (let i = 0; i < path.length; i++) {
+        const pointTime = note.time + span * path[i].at;
+        if (pointTime <= headTime) continue;
+        if (pointTime >= tailEnd) break;
+        const pointZ = noteDepth(pointTime, time, spacing);
+        this.tailPiece(fromX, fromZ, path[i].fret, pointZ, y, tailWidth, color);
+        fromX = path[i].fret; fromZ = pointZ;
+      }
+    }
+    this.tailPiece(fromX, fromZ, tailX, tailZ, y, tailWidth, color);
     // A pitched slide ends on a small tab with its destination fret, unless a
     // note there already shows it or the destination is an open string.
     // An unpitched slide ends on an arrow. Near the end the head covers it.
@@ -441,6 +459,13 @@ export class Highway {
         this.noteLabels.add(slideEnd, tailX, y, tailZ + .05 + labelHeight * .17, labelHeight * 4 / 3, labelHeight, endAlpha, true);
       }
     }
+  }
+
+  // One straight piece of a sustain, rotated to run from one point to the other.
+  tailPiece(x0, z0, x1, z1, y, width, color) {
+    const dx = x0 - x1, dz = z0 - z1;
+    this.instance(this.tails, this.tails.count++, (x0 + x1) / 2, y, (z0 + z1) / 2,
+      width, .045, Math.max(.01, Math.hypot(dx, dz)), color, Math.atan2(dx, dz));
   }
 
   // Perspective shrinks distant notes; growing them in the world halves that.

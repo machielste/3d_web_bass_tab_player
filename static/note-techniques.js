@@ -4,6 +4,8 @@
 // are dark icons printed on the note beside its fret number, like the fret
 // number and the × of a muted note. A slapped or popped ghost note keeps its
 // number; its slap or pop mark sits on a dark chip, in the note's colour.
+// A hammer-on or pull-off prints a letter H or P on the note it arrives at.
+// Harmonics and pops are never letters, so neither can be mistaken for them.
 
 export const INK = '#0a1118';
 const SLIDE_LANDING = .1;  // Seconds between a slide's end and a note that continues it.
@@ -15,6 +17,8 @@ export const TECHNIQUE_ICONS = {
   slap: { width: .23, draw: (c, x, y) => polyline(c, [[x - 20, y + 1], [x - 6, y + 17], [x + 21, y - 19]]) },
   pop: { width: .21, draw: (c, x, y) => { polyline(c, [[x, y + 24], [x, y - 6]]); triangle(c, [x - 17, y - 3], [x, y - 26], [x + 17, y - 3]); } },
   palm_mute: { width: .33, draw: (c, x, y) => { c.font = '800 46px "Segoe UI", sans-serif'; c.fillText('PM', x, y + 1); } },
+  hammer_on: { width: .22, draw: (c, x, y) => letter(c, 'H', x, y) },
+  pull_off: { width: .2, draw: (c, x, y) => letter(c, 'P', x, y) },
   bend: {
     width: .22, draw: (c, x, y) => {
       c.beginPath(); c.moveTo(x - 22, y + 20); c.quadraticCurveTo(x + 6, y + 20, x + 6, y - 6); c.stroke();
@@ -27,8 +31,8 @@ export const TECHNIQUE_ICONS = {
   slide_up: { width: .2, draw: (c, x, y) => arrow(c, x - 15, y + 15, x + 15, y - 15) },
   slide_down: { width: .2, draw: (c, x, y) => arrow(c, x + 15, y + 15, x - 15, y - 15) }
 };
-// Icons on a note, in a fixed order: striking hand, then muting, pitch and tone.
-const NOTE_ICONS = ['slap', 'pop', 'palm_mute', 'bend', 'pinch_harmonic'];
+// Icons on a note, in a fixed order: how it is sounded, then muting, pitch and tone.
+const NOTE_ICONS = ['hammer_on', 'pull_off', 'slap', 'pop', 'palm_mute', 'bend', 'pinch_harmonic'];
 // Techniques whose mark moves onto a dark chip when the note is a ghost note.
 export const CHIP_TECHNIQUES = ['slap', 'pop'];
 // The chip's size in its atlas cell, where the cell's 96 pixels are .4 note sizes:
@@ -63,6 +67,12 @@ export function drawChip(context, name, x, y, color) {
 // The atlas glyph of a chip in a colour.
 export const chipGlyph = (name, color) => `${name}@${color}`;
 
+function letter(context, text, x, y) {
+  context.font = '800 56px "Segoe UI", sans-serif';
+  context.textAlign = 'center'; context.textBaseline = 'middle';
+  context.fillText(text, x, y + 2);
+}
+
 function polyline(context, points) {
   context.beginPath();
   points.forEach(([x, y], i) => (i ? context.lineTo(x, y) : context.moveTo(x, y)));
@@ -96,11 +106,37 @@ export function slideTarget(note) {
   return note.slide_to ?? note.slide_unpitched_to ?? null;
 }
 
+// The points a pitched slide passes before its target, as shares of the note.
+// Unpitched slides have none.
+export function slidePath(note) {
+  return note.slide_to != null && note.slide_path?.length ? note.slide_path : null;
+}
+
+// Where a sliding note's head is at a time. The fret moves in straight lines from
+// the note's fret through each point of its path to the target, so equal frets hold.
+// Runs every frame for visible slides, so it allocates nothing.
 export function fretAt(note, time) {
   const target = slideTarget(note);
   if (target === null || note.end <= note.time) return note.fret;
   const progress = Math.max(0, Math.min(1, (time - note.time) / (note.end - note.time)));
-  return note.fret + (target - note.fret) * progress;
+  const path = slidePath(note);
+  let fromAt = 0, fromFret = note.fret;
+  if (path) {
+    for (let i = 0; i < path.length; i++) {
+      const point = path[i];
+      if (progress <= point.at) return fromFret + (point.fret - fromFret) * (progress - fromAt) / (point.at - fromAt);
+      fromAt = point.at; fromFret = point.fret;
+    }
+  }
+  return fromFret + (target - fromFret) * (progress - fromAt) / (1 - fromAt);
+}
+
+// A slide's corners in time, from the attack to the end, as [seconds, fret] pairs.
+export function slideCorners(note) {
+  const target = slideTarget(note), span = note.end - note.time;
+  if (target === null || span <= 0) return [[note.time, note.fret]];
+  return [[note.time, note.fret], ...(slidePath(note) ?? []).map(point => [note.time + span * point.at, point.fret]),
+    [note.end, target]];
 }
 
 // The number printed on a note at a fret. Open strings have none.

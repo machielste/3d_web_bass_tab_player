@@ -341,6 +341,17 @@ class PlaybackTests(unittest.TestCase):
         with self.assertRaisesRegex(ImportFailure, "fret"):
             charts.prepare_version(project, snapshots[0])
 
+    def test_a_version_of_a_version_1_project_may_hammer_and_shape_its_slides(self):
+        project = make_basstab(self.folder / "song.basstab")
+        legato = CONTRACT["valid"][-1]["expected"]["notes"]
+        snapshot = self.folder / "v2.json"
+        snapshot.write_text(json.dumps({"notes": [dict(note, pinned=True) for note in legato]}))
+        chart = charts.prepare_version(project, snapshot)
+        self.assertEqual(chart["notes"], legato)
+        snapshot.write_text(json.dumps({"notes": [dict(legato[0], slide_path=[{"at": 1.5, "fret": 3}])]}))
+        with self.assertRaisesRegex(ImportFailure, "slide_path"):
+            charts.prepare_version(project, snapshot)
+
 
 @unittest.skipUnless((TRANSCRIBER / "tests").is_dir(), "the transcriber is not beside the player")
 class TranscriberTests(unittest.TestCase):
@@ -351,6 +362,43 @@ class TranscriberTests(unittest.TestCase):
         if not other.is_file():
             self.skipTest("this transcriber checkout has no BassTab support")
         self.assertEqual(json.loads(other.read_text(encoding="utf-8")), CONTRACT)
+
+    def test_legato_and_shaped_slides_cross_between_the_two_projects(self):
+        engine = find_engine()
+        if engine is None:
+            self.skipTest("the transcriber's environment is not installed")
+        notes = CONTRACT["valid"][-1]["expected"]["notes"]
+        with tempfile.TemporaryDirectory() as folder:
+            folder = Path(folder)
+            write = (
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "import soundfile\n"
+                "from bass_transcriber.export.basstab import read_recording, write_basstab\n"
+                "from bass_transcriber.native_score import parse_score\n"
+                "folder, notes = Path(sys.argv[1]), json.loads(sys.argv[2])\n"
+                "soundfile.write(folder / 'take.flac', [0.0, 0.1] * 8000, 8000)\n"
+                "score = parse_score({'beats': [], 'notes': notes}, (23, 28, 33, 38, 43))\n"
+                "write_basstab(folder / 'Legato.basstab', score, read_recording(folder / 'take.flac'),\n"
+                "    title='Legato', source={'kind': 'synthetic'})\n")
+            completed = subprocess.run([engine[0], "-c", write, str(folder), json.dumps(notes)],
+                                       capture_output=True, text=True, timeout=120, env={**os.environ, "PYTHONUTF8": "1"})
+            self.assertEqual(completed.returncode, 0, completed.stderr)
+            with zipfile.ZipFile(folder / "Legato.basstab") as archive:
+                self.assertEqual(json.loads(archive.read("manifest.json"))["schema_version"], 2)
+            destination = folder / "out"
+            destination.mkdir()
+            chart = read_basstab(folder / "Legato.basstab", destination)
+            self.assertEqual(chart["notes"], notes)
+            # And back: the engine reads the chart's notes as the player hands them to an import.
+            read = ("import json, sys\n"
+                    "from bass_transcriber.native_score import parse_score, score_payload\n"
+                    "score = parse_score({'beats': [], 'notes': json.loads(sys.stdin.read())}, (23, 28, 33, 38, 43))\n"
+                    "print(json.dumps(score_payload(score)['notes']))\n")
+            back = subprocess.run([engine[0], "-c", read], input=json.dumps(chart["notes"]), capture_output=True,
+                                  text=True, timeout=120, env={**os.environ, "PYTHONUTF8": "1"})
+            self.assertEqual(back.returncode, 0, back.stderr)
+            self.assertEqual(json.loads(back.stdout), notes)
 
     def test_an_exported_draft_lands_on_the_detected_beats(self):
         engine = find_engine()
